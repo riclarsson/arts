@@ -152,8 +152,8 @@ def reflectivity_spectrum(values):
 def surface_models():
     """The map of surface scattering models, keyed by the checkerboard tags"""
     models = arts.MapOfSurfaceScatteringModel()
-    models.add("red", arts.LambertianSurfaceScatterer(reflectivity_spectrum(RED_REFLECTIVITY)))
-    models.add("blue", arts.LambertianSurfaceScatterer(reflectivity_spectrum(BLUE_REFLECTIVITY)))
+    models.add("red", arts.LambertianSurfaceScatterer("red reflectivity"))
+    models.add("blue", arts.LambertianSurfaceScatterer("blue reflectivity"))
     return models
 
 
@@ -240,6 +240,8 @@ def build_workspace():
     ws.surf_field["t"] = SURF_T
     ws.surf_field[RED] = red_mask
     ws.surf_field[BLUE] = lambda lat, lon: 1.0 - red_mask(lat, lon)
+    ws.surf_spectral_field["red reflectivity"] = reflectivity_spectrum(RED_REFLECTIVITY)
+    ws.surf_spectral_field["blue reflectivity"] = reflectivity_spectrum(BLUE_REFLECTIVITY)
 
     ws.surf_models = surface_models()
 

@@ -18,19 +18,21 @@ namespace {
 template <typename T> void model_interface(py::class_<T>& c, const char* doc) {
   c.def(
       "get_surface_scattering_model_properties",
-      [](const T&             self,
-         const SurfacePoint&  surf_point,
-         Numeric              lat,
-         Numeric              lon,
-         const AscendingGrid& f_grid,
-         const Vector&        za_inc_grid,
-         const Vector&        aa_inc_grid,
-         const Vector&        za_scat_grid,
-         const Vector&        aa_scat_grid) {
+      [](const T&                    self,
+         const SurfacePoint&         surf_point,
+         const SurfaceSpectralField& surf_spectral_field,
+         Numeric                     lat,
+         Numeric                     lon,
+         const AscendingGrid&        f_grid,
+         const Vector&               za_inc_grid,
+         const Vector&               aa_inc_grid,
+         const Vector&               za_scat_grid,
+         const Vector&               aa_scat_grid) {
         return self.get_surface_scattering_model_properties(
-            surf_point, lat, lon, f_grid, za_inc_grid, aa_inc_grid, za_scat_grid, aa_scat_grid);
+            surf_point, surf_spectral_field, lat, lon, f_grid, za_inc_grid, aa_inc_grid, za_scat_grid, aa_scat_grid);
       },
       "surf_point"_a,
+      "surf_spectral_field"_a,
       "lat"_a,
       "lon"_a,
       "f_grid"_a,
@@ -67,58 +69,54 @@ void py_surface_scattering(py::module_& m) try {
       .doc() =
       "Bulk surface scattering properties (BRDF matrix + emissivity vector).\n\nComponents that no contributing model physically provides are None.";
 
-  // SurfaceSpectralData is bound in py_surf.cpp as part of the upstream spectral
-  // surface field; the scattering models below simply use that type.
-
   //
   // LambertianSurfaceScatterer
   //
   py::class_<LambertianSurfaceScatterer> lss(m, "LambertianSurfaceScatterer");
-  lss.def(py::init<SurfaceSpectralData>(),
+  lss.def(py::init<String>(),
           "reflectivity"_a,
           R"(Create a Lambertian surface scatterer.
 
 Parameters
 ----------
-reflectivity : SurfaceSpectralData
-    Reflectivity over frequency [Hz], latitude [deg], and longitude [deg].
-    Values are expected in [0, 1]; values outside this range are clamped
-    at runtime.
+reflectivity : str
+    Name of the reflectivity, a property of the spectral surface field or of
+    the surface field.  Values are expected in [0, 1]; values outside this
+    range are clamped at runtime.
 )")
       .def_rw("reflectivity",
               &LambertianSurfaceScatterer::reflectivity,
-              "Reflectivity over frequency, latitude, and longitude\n\n.. :class:`~pyarts3.arts.SurfaceSpectralData`");
+              "Name of the reflectivity in the spectral surface field or the surface field\n\n.. :class:`str`");
   model_interface(lss, "Compute bulk surface scattering properties for this Lambertian model");
   generic_interface(lss);
   lss.doc() = R"(Lambertian (isotropic) surface scattering model.
 
-The reflectivity is stored as :class:`~pyarts3.arts.SurfaceSpectralData`.
-At runtime it is interpolated onto the simulation's ``f_grid`` at the surface
-position, so the stored spectral and spatial resolutions are fully
-independent of the simulation.
+The reflectivity is a property of the :class:`~pyarts3.arts.SurfaceSpectralField`
+or, if it does not depend on frequency, of the :class:`~pyarts3.arts.SurfaceField`.
+The model holds its name.
 )";
 
   //
   // FresnelSurfaceScatterer
   //
   py::class_<FresnelSurfaceScatterer> fss(m, "FresnelSurfaceScatterer");
-  fss.def(py::init<SurfaceSpectralData, Numeric>(),
+  fss.def(py::init<String, Numeric>(),
           "refractive_index"_a,
           "n1"_a = 1.0,
           R"(Create a Fresnel surface scatterer.
 
 Parameters
 ----------
-refractive_index : SurfaceSpectralData
-    Refractive index of the surface (medium 2) over frequency [Hz],
-    latitude [deg], and longitude [deg].  Values must be positive.
+refractive_index : str
+    Name of the refractive index of the surface (medium 2), a property of the
+    spectral surface field or of the surface field.  Values must be positive.
 n1 : float
     Refractive index of the medium the radiation propagates in (must be > 0).
 )")
       .def_rw(
           "refractive_index",
           &FresnelSurfaceScatterer::refractive_index,
-          "Surface (medium 2) refractive index over frequency, latitude, and longitude\n\n.. :class:`~pyarts3.arts.SurfaceSpectralData`")
+          "Name of the refractive index of the surface (medium 2) in the spectral surface field or the surface field\n\n.. :class:`str`")
       .def_rw("n1",
               &FresnelSurfaceScatterer::n1,
               "Refractive index of the medium the radiation propagates in\n\n.. :class:`~pyarts3.arts.Numeric`");
@@ -126,42 +124,118 @@ n1 : float
   generic_interface(fss);
   fss.doc() = R"(Fresnel (specular) surface scattering model.
 
-Stores the surface refractive index (medium 2) as
-:class:`~pyarts3.arts.SurfaceSpectralData`, plus the refractive index ``n1``
-of the incident medium (default 1.0).  At runtime the refractive index is
-interpolated onto the simulation ``f_grid`` at the surface position.  The
-model fills the specular BRDF and the complementary emissivity; the diffuse
-tensors are None.
+The refractive index of the surface (medium 2) is a property of the
+:class:`~pyarts3.arts.SurfaceSpectralField` or, if it does not depend on
+frequency, of the :class:`~pyarts3.arts.SurfaceField`.  The model holds its
+name, and the refractive index ``n1`` of the incident medium (default 1.0).
+The model fills the specular BRDF and the complementary emissivity, both at
+the incidence angle to the normal of the surface point; the diffuse tensors
+are None.
 )";
 
   //
   // FlatScalarSurfaceScatterer
   //
   py::class_<FlatScalarSurfaceScatterer> fsc(m, "FlatScalarSurfaceScatterer");
-  fsc.def(py::init<SurfaceSpectralData>(),
+  fsc.def(py::init<String>(),
           "reflectivity"_a,
           R"(Create a flat-scalar surface scatterer.
 
 Parameters
 ----------
-reflectivity : SurfaceSpectralData
-    Scalar reflectivity over frequency [Hz], latitude [deg], and longitude
-    [deg].  Values are expected in [0, 1]; values outside this range are
-    clamped at runtime.
+reflectivity : str
+    Name of the scalar reflectivity, a property of the spectral surface field
+    or of the surface field.  Values are expected in [0, 1]; values outside
+    this range are clamped at runtime.
 )")
-      .def_rw(
-          "reflectivity",
-          &FlatScalarSurfaceScatterer::reflectivity,
-          "Scalar reflectivity over frequency, latitude, and longitude\n\n.. :class:`~pyarts3.arts.SurfaceSpectralData`");
+      .def_rw("reflectivity",
+              &FlatScalarSurfaceScatterer::reflectivity,
+              "Name of the scalar reflectivity in the spectral surface field or the surface field\n\n.. :class:`str`");
   model_interface(fsc, "Compute bulk surface scattering properties for this flat-scalar model");
   generic_interface(fsc);
   fsc.doc() = R"(Flat-scalar (specular) surface scattering model.
 
-The scalar reflectivity is stored as :class:`~pyarts3.arts.SurfaceSpectralData`.
-At runtime it is interpolated onto the simulation's ``f_grid`` at the surface
-position.  The model fills the specular BRDF (``Muelmat{R}``) and emissivity
-(``Muelmat{1 - R}``); the diffuse tensors are None.
+The scalar reflectivity is a property of the
+:class:`~pyarts3.arts.SurfaceSpectralField` or, if it does not depend on
+frequency, of the :class:`~pyarts3.arts.SurfaceField`.  The model holds its
+name.  The model fills the specular BRDF, ``diag(R, R, -R, -R)`` as in
+:meth:`~pyarts3.workspace.Workspace.spectral_surf_reflFlatScalar` in the plane
+of incidence, and the complementary emissivity; the diffuse tensors are None.
 )";
+
+  //
+  // TessemSurfaceScatterer
+  //
+  py::class_<TessemSurfaceScatterer> tss(m, "TessemSurfaceScatterer");
+  tss.def(py::init<>())
+      .def(
+          "__init__",
+          [](TessemSurfaceScatterer* self, TessemNN neth, TessemNN netv) {
+            new (self) TessemSurfaceScatterer{.neth = std::move(neth), .netv = std::move(netv)};
+          },
+          "neth"_a,
+          "netv"_a,
+          R"(Create a TESSEM surface scatterer.
+
+Parameters
+----------
+neth : TessemNN
+    Neural network of the horizontal emissivity.
+netv : TessemNN
+    Neural network of the vertical emissivity.
+)")
+      .def_rw("neth",
+              &TessemSurfaceScatterer::neth,
+              "Neural network of the horizontal emissivity\n\n.. :class:`~pyarts3.arts.TessemNN`")
+      .def_rw("netv",
+              &TessemSurfaceScatterer::netv,
+              "Neural network of the vertical emissivity\n\n.. :class:`~pyarts3.arts.TessemNN`");
+  model_interface(tss, "Compute bulk surface scattering properties for this TESSEM model");
+  tss.doc() = R"(TESSEM (specular) ocean surface scattering model.
+
+The reflectance is that of
+:meth:`~pyarts3.workspace.Workspace.spectral_surf_reflTessem`, from the
+temperature and the properties ``"wind speed"`` [m/s] and ``"salinity"``
+[kg/kg] of the surface point.  The model fills the specular BRDF and the
+complementary emissivity; the diffuse tensors are None.
+)";
+  generic_interface(tss);
+
+  //
+  // TelsemSurfaceScatterer
+  //
+  py::class_<TelsemSurfaceScatterer> tls(m, "TelsemSurfaceScatterer");
+  tls.def(py::init<>())
+      .def(
+          "__init__",
+          [](TelsemSurfaceScatterer* self, TelsemAtlas atlas, Numeric max_distance) {
+            new (self) TelsemSurfaceScatterer{.atlas = std::move(atlas), .max_distance = max_distance};
+          },
+          "atlas"_a,
+          "max_distance"_a = -1.0,
+          R"(Create a TELSEM surface scatterer.
+
+Parameters
+----------
+atlas : TelsemAtlas
+    The monthly atlas.
+max_distance : float
+    Largest distance [deg] to the nearest atlas cell, or negative to demand
+    that the atlas has the cell of the position itself.
+)")
+      .def_rw("atlas", &TelsemSurfaceScatterer::atlas, "The monthly atlas\n\n.. :class:`~pyarts3.arts.TelsemAtlas`")
+      .def_rw("max_distance",
+              &TelsemSurfaceScatterer::max_distance,
+              "Largest distance to the nearest atlas cell [deg], or negative\n\n.. :class:`~pyarts3.arts.Numeric`");
+  model_interface(tls, "Compute bulk surface scattering properties for this TELSEM model");
+  tls.doc() = R"(TELSEM (specular) land surface scattering model.
+
+The reflectance is that of
+:meth:`~pyarts3.workspace.Workspace.spectral_surf_reflTelsem`, from the atlas
+at the position of the surface point.  The model fills the specular BRDF and
+the complementary emissivity; the diffuse tensors are None.
+)";
+  generic_interface(tls);
 
   //
   // MapOfSurfaceScatteringModel
@@ -205,33 +279,11 @@ position.  The model fills the specular BRDF (``Muelmat{R}``) and emissivity
                 py::type<MapOfSurfaceScatteringModel>(), "mossm-iterator", self.models.begin(), self.models.end());
           },
           py::rv_policy::reference_internal)
-      .def(
-          "get_surface_scattering_model_properties",
-          [](const MapOfSurfaceScatteringModel& self,
-             const SurfacePoint&                surf_point,
-             Numeric                            lat,
-             Numeric                            lon,
-             const AscendingGrid&               f_grid,
-             const Vector&                      za_inc_grid,
-             const Vector&                      aa_inc_grid,
-             const Vector&                      za_scat_grid,
-             const Vector&                      aa_scat_grid) {
-            return self.get_surface_scattering_model_properties(
-                surf_point, lat, lon, f_grid, za_inc_grid, aa_inc_grid, za_scat_grid, aa_scat_grid);
-          },
-          "surf_point"_a,
-          "lat"_a,
-          "lon"_a,
-          "f_grid"_a,
-          "za_inc_grid"_a,
-          "aa_inc_grid"_a,
-          "za_scat_grid"_a,
-          "aa_scat_grid"_a,
-          "Accumulate bulk surface scattering properties from all stored models")
       .def_rw(
           "weighting_option",
           &MapOfSurfaceScatteringModel::weighting_option,
           "Weighting option for combining multiple models: Maximum or Average\n\n.. :class:`~pyarts3.arts.MapOfSurfaceScatteringModel.Weighting`");
+  model_interface(mossm, "Accumulate bulk surface scattering properties from all stored models");
   generic_interface(mossm);
   mossm.doc() = "Named map of surface scattering models";
 

@@ -2389,8 +2389,12 @@ The *spectral_rad_closed_surf_agenda* should produce the surface emission,
 though pure surface emission is fine.
 
 The surface field must contain at least one surface mask for a surface type.
-The surface masks lives under the *SurfacePropertyTag* keys, which must be the same as in
+The surface masks live under the *SurfacePropertyTag* keys, which must be the same as in
 *surf_models*.
+
+The models read their parameters from *surf_field* and *surf_spectral_field*.  The
+Jacobian has the derivatives of the BRDF and of the emissivity by these properties and
+by the surface masks, see *surf_models*.
 
 If ``exclude_suns`` is 1, an incoming direction that falls inside the solar disc of a
 sun in *suns* is dropped from the integration (no trace, no contribution).  Use it
@@ -2405,6 +2409,7 @@ without a ``…Direct`` method needs.
                          "atm_field",
                          "surf_field",
                          "subsurf_field",
+                         "surf_spectral_field",
                          "surf_models",
                          "jac_targets",
                          "ray_point",
@@ -2453,6 +2458,10 @@ The surface field must contain at least one surface mask for a surface type.
 The surface masks live under the *SurfacePropertyTag* keys, which must be the
 same as in *surf_models*.
 
+The models read their parameters from *surf_field* and *surf_spectral_field*.  The
+Jacobian has the derivatives of the BRDF and of the emissivity by these properties and
+by the surface masks, see *surf_models*.
+
 If ``exclude_suns`` is 1, an incoming direction that falls inside the solar disc of a
 sun in *suns* is dropped from the integration (no trace, no contribution).  Use it
 when a ``…Direct`` method is chained in the same agenda: those methods add each sun
@@ -2466,6 +2475,7 @@ chain without a ``…Direct`` method needs.
                          "atm_field",
                          "surf_field",
                          "subsurf_field",
+                         "surf_spectral_field",
                          "surf_models",
                          "jac_targets",
                          "ray_point",
@@ -2533,6 +2543,10 @@ should produce the surface emission, though pure surface emission is fine.
 The surface field must contain at least one surface mask for a surface type.
 The surface masks live under the *SurfacePropertyTag* keys, which must be the
 same as in *surf_models*.
+
+The models read their parameters from *surf_field* and *surf_spectral_field*.  The
+Jacobian has the derivatives of the BRDF and of the emissivity by these properties and
+by the surface masks, see *surf_models*.
 )--",
       .author         = {"Manfred Brath"},
       .out            = {"spectral_rad", "spectral_rad_jac"},
@@ -2540,6 +2554,7 @@ same as in *surf_models*.
                          "atm_field",
                          "surf_field",
                          "subsurf_field",
+                         "surf_spectral_field",
                          "surf_models",
                          "jac_targets",
                          "ray_point",
@@ -2605,6 +2620,10 @@ should produce the surface emission, though pure surface emission is fine.
 The surface field must contain at least one surface mask for a surface type.
 The surface masks live under the *SurfacePropertyTag* keys, which must be the
 same as in *surf_models*.
+
+The models read their parameters from *surf_field* and *surf_spectral_field*.  The
+Jacobian has the derivatives of the BRDF and of the emissivity by these properties and
+by the surface masks, see *surf_models*.
 )--",
       .author         = {"Manfred Brath"},
       .out            = {"spectral_rad", "spectral_rad_jac"},
@@ -2612,6 +2631,7 @@ same as in *surf_models*.
                          "atm_field",
                          "surf_field",
                          "subsurf_field",
+                         "surf_spectral_field",
                          "surf_models",
                          "jac_targets",
                          "ray_point",
@@ -2744,6 +2764,9 @@ The reflectance matrix is
             0 & 0 & \Re\left(R_h\overline{R_v} + R_v\overline{R_h}\right) & \Im\left(R_h\overline{R_v} - R_v\overline{R_h}\right) \\
             0 & 0 & \Im\left(R_v\overline{R_h} - R_h\overline{R_v}\right) & \Re\left(R_h\overline{R_v} + R_v\overline{R_h}\right) \\
     \end{array}\right]
+
+in the plane of incidence.  Where the surface slopes across the ray, it is turned
+to the polarization of the incoming and the reflected ray.
 )--",
       .author = {"Richard Larsson"},
       .out    = {"spectral_surf_refl", "spectral_surf_refl_jac"},
@@ -2770,6 +2793,9 @@ circular polarization:
             0&0&-r&0\\
             0&0&0&-r\\
     \end{array}\right]
+
+in the plane of incidence.  Where the surface slopes across the ray, it is turned
+to the polarization of the incoming and the reflected ray.
 )--",
       .author = {"Richard Larsson"},
       .out    = {"spectral_surf_refl", "spectral_surf_refl_jac"},
@@ -2810,7 +2836,9 @@ closed-surface agenda used by *spectral_radSurfaceReflectance*.
 The model gives the power reflectances :math:`r_v` and :math:`r_h` but not
 the phase between the amplitudes, so the U and V diagonal elements are
 :math:`-\sqrt{r_v r_h}`, as for a loss-free Fresnel surface below the
-Brewster angle.
+Brewster angle.  Vertical and horizontal are relative to the plane of incidence.
+Where the surface slopes across the ray, the reflectance is turned to the
+polarization of the incoming and the reflected ray.
 )--",
       .author = {"The ARTS developers"},
       .out    = {"spectral_surf_refl", "spectral_surf_refl_jac"},
@@ -2828,7 +2856,9 @@ land-cell lookup; the default requires the requested cell to exist.
 The model gives the power reflectances :math:`r_v` and :math:`r_h` but not
 the phase between the amplitudes, so the U and V diagonal elements are
 :math:`-\sqrt{r_v r_h}`, as for a loss-free Fresnel surface below the
-Brewster angle.
+Brewster angle.  Vertical and horizontal are relative to the plane of incidence.
+Where the surface slopes across the ray, the reflectance is turned to the
+polarization of the incoming and the reflected ray.
 )--",
       .author    = {"The ARTS developers"},
       .out       = {"spectral_surf_refl", "spectral_surf_refl_jac"},

@@ -10,6 +10,11 @@ with :class:`~pyarts3.arts.TessemNN` or
 :class:`~pyarts3.arts.TelsemAtlas`, or with the corresponding workspace ASCII
 reader methods.
 
+The same reflectances are available as the models
+:class:`~pyarts3.arts.TessemSurfaceScatterer` and
+:class:`~pyarts3.arts.TelsemSurfaceScatterer` of ``surf_models``, which can mix
+ocean and land by masks (see :doc:`user.surface_scattering`).
+
 TESSEM2
 *******
 

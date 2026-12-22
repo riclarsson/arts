@@ -18,12 +18,15 @@ Where the code lives
    * - Concern
      - File(s)
    * - Model bodies
-     - ``src/core/surface_scattering/{lambertian,fresnel,flat_scalar}.{h,cc}``
-   * - Model data over (frequency, latitude, longitude),
-       ``SurfaceSpectralData``
-     - ``src/core/surface_scattering/surface_spectral_field.{h,cc}``
-   * - Field interpolation and per-dimension extrapolation
-     - ``src/core/functional/functional_field_interp.h``
+     - ``src/core/surface_scattering/{lambertian,fresnel,flat_scalar,empirical}.{h,cc}``
+   * - Mirror direction, incidence angle, polarization rotation, and the
+       tensors of a specular model
+     - ``src/core/surface_scattering/specular.{h,cc}``
+   * - Lookup of the parameters of a model in the surface fields, and the keys
+       of their derivatives
+     - ``src/core/surface_scattering/surface_parameter.{h,cc}``
+   * - The surface fields
+     - ``src/core/surface/{surf,surf_spectral_field}.{h,cpp}``
    * - Variant type, named map, weighting, blending
      - ``src/core/surface_scattering/surface_scattering_model.{h,cc}``
    * - Output tensor types
@@ -36,8 +39,7 @@ Where the code lives
      - ``src/workspace_agendas.cpp``
    * - Predefined option → method chains and gin presets
      - ``src/workspace_agenda_creator.cpp``
-   * - Python bindings (the three models, ``SurfaceSpectralData``, and the
-       map)
+   * - Python bindings of the models and the map
      - ``src/python_interface/py_surface_scattering.cpp``
    * - Tests
      - ``tests/core/surf/`` (collected by ``collect_test_subdir()``)
@@ -57,10 +59,12 @@ fixed signature:
    SurfaceScatteringModelProperties
    get_surface_scattering_model_properties(
        const SurfacePoint& surf_point,
+       const SurfaceSpectralField& surf_spectral_field,
        Numeric lat, Numeric lon,
-       const Vector& f_grid,
+       const AscendingGrid& f_grid,
        const Vector& za_inc_grid, const Vector& aa_inc_grid,
-       const Vector& za_scat_grid, const Vector& aa_scat_grid) const;
+       const Vector& za_scat_grid, const Vector& aa_scat_grid,
+       const std::vector<SurfaceParameter>& derivatives = {}) const;
 
 The return type, ``surface_scattering::SurfaceScatteringModelProperties``,
 holds four ``std::optional`` components:
@@ -82,6 +86,24 @@ A model fills only the pair of its own family and leaves the other pair
 The struct supports ``operator+=`` (accumulating across models) and
 ``operator*=`` (applying the blend weight).
 
+A model holds no data that could be retrieved, only the names of the surface
+properties that it reads.  ``ModelParameter`` looks a name up in the two surface
+fields and gives the values on ``f_grid`` and the key of the property.
+
+``derivatives`` lists the surface properties to differentiate by.  The member
+``derivatives`` of the result has one ``SurfaceScatteringModelProperties`` for each
+of them, in the same order.  A model fills the components that depend on the
+property and leaves the others ``std::nullopt``, which means no dependence.  A
+derivative is by the value of the property at the point; the methods in
+``m_surface.cc`` distribute it to the state vector.  ``SurfaceParameter::d`` is the
+perturbation of the target, for models without an analytical derivative.
+
+``surf_point.normal`` is the normal of the possibly tilted ground.  The angle of
+incidence and the polarization follow from it, never from the zenith angle
+alone.  ``SpecularReflection`` has both for the ray that a mirror reflects into
+a direction, and ``mirror_los`` is where that ray comes from.  The specular BRDF
+is that of this pair of directions, for all incoming directions of the grid.
+
 The map dispatches structurally, not by name
 ********************************************
 
@@ -92,8 +114,9 @@ wrapped in a ``static_assert``:
 
    static_assert(requires {
                    model.get_surface_scattering_model_properties(
-                       surf_point, lat, lon, f_grid,
-                       za_inc_grid, aa_inc_grid, za_scat_grid, aa_scat_grid);
+                       surf_point, surf_spectral_field, lat, lon, f_grid,
+                       za_inc_grid, aa_inc_grid, za_scat_grid, aa_scat_grid,
+                       derivatives);
                  },
                  "Every surface scattering model variant member must implement "
                  "get_surface_scattering_model_properties");
@@ -103,17 +126,23 @@ not fails at compile time with a named error.  Consequently **adding a model
 requires no edit** to ``m_surface.cc``, to the five workspace methods, or to
 any registry file.
 
+The map adds the derivatives by the masks, so a model does not have to know them.
+
 Adding a new scattering model
 *****************************
 
-1. Write the struct under ``src/core/surface_scattering/` with the member
+1. Write the struct under ``src/core/surface_scattering/`` with the member
    above, returning the tensor pair of your family at the requested shapes.
-   Hold spectrally or spatially varying inputs as ``SurfaceSpectralData``
-   members and evaluate them with their ``at(f_grid, lat, lon)``.  Add the
-   source to ``CMakeLists.txt``.
+   Hold the names of the surface properties that it reads as ``String`` members
+   and evaluate them as ``ModelParameter``.  A specular model only has to give
+   its reflectance in the plane of incidence, and the derivatives of that, as a
+   function of the incidence angle.  ``specular_properties`` turns them to the
+   polarization of the rays and makes the emissivity complementary.  If a
+   ``spectral_surf_refl`` method offers the same reflectance, both call one
+   function.  Add the source to ``CMakeLists.txt``.
 2. Append the type to the ``SurfaceScatteringModel`` ``std::variant`` in
    ``surface_scattering_model.h`` and add a global ``using`` alias (mirroring
-   the existing three).
+   the existing ones).
 3. Add a ``std::formatter`` specialisation — without it the model is invisible
    to Python ``print`` — and an ``xml_io_stream`` specialisation with a unique
    ``type_name``.  The variant XML machinery requires default-constructibility
@@ -154,8 +183,8 @@ implemented in ``src/m_surface.cc``:
      - ``angle_cut`` (0.0), ``refinement`` (1), ``include_emission`` (1)
 
 All scattering methods read ``freq_grid``, ``atm_field``, ``surf_field``,
-``subsurf_field``, ``surf_models``, ``jac_targets``, ``ray_point``,
-``suns``, and both sub-agendas; the ``Direct`` methods additionally require
+``subsurf_field``, ``surf_spectral_field``, ``surf_models``, ``jac_targets``,
+``ray_point``, ``suns``, and both sub-agendas; the ``Direct`` methods additionally require
 ``ray_path_obs_agenda`` for the refraction-aware sun-path search (the
 same iterative solver as ``sun_pathFromObserverAgenda`` with ``just_hit = 1``;
 ``angle_cut`` and ``refinement`` are its control parameters).
@@ -190,6 +219,12 @@ Run with ``ctest --test-dir build -R 'tests.core.surf'``.  The layout under
   no workspace, no agendas.
 - **Per-method tests** with closed-form radiance checks:
   ``spectral_rad_surface_scattering_{diffuse,specular,diffuse_direct,specular_direct}.py``.
+- **Specular models against** ``spectral_radSurfaceReflectance``:
+  ``specular_models_two_routes.py``.
+- **Specular models against the reflection of electric fields** on slopes:
+  ``specular_reflection_of_fields.py``.
+- **Jacobians against perturbed surface fields**, and a retrieval of a
+  reflectivity spectrum: ``surface_scattering_model_jacobian.py``.
 - **Chaining and option tests**: ``spectral_rad_surface_scattering_chain.py``,
   ``spectral_rad_surface_scattering_predefined_agendas.py``,
   ``spectral_rad_surface_scattering_sun_double_count.py``.

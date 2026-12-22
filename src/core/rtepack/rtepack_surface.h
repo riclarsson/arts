@@ -3,6 +3,7 @@
 #include <geodetic.h>
 
 #include <span>
+#include <utility>
 
 #include "rtepack_mueller_matrix.h"
 #include "rtepack_multitype.h"
@@ -53,6 +54,28 @@ muelmat power_reflectance(Numeric rv, Numeric rh);
 
 /** power_reflectance(r, r): an isotropic mirror of power reflectance r, diag(r, r, -r, -r) */
 constexpr muelmat power_reflectance(Numeric r) { return {r, 0, 0, 0, 0, r, 0, 0, 0, 0, -r, 0, 0, 0, 0, -r}; }
+
+/** The rotations of a reflection matrix from its plane of incidence to the bases of two rays
+ *
+ *  A reflection matrix such as fresnel_reflectance or power_reflectance is
+ *  that of the fields in (p, s), with s across the plane of incidence of the
+ *  ray and the surface normal, and p = s x k for both waves.  Between the
+ *  polarization bases in and out it is
+ *
+ *    rotation.second * R * rotation.first
+ *
+ *  At normal incidence the plane of incidence is undefined, and that with s
+ *  along h of the reflected ray is used.  Any plane gives the same there for a
+ *  reflection that does not tell the polarizations apart.
+ *
+ *  @param in        The polarization basis of the incident ray
+ *  @param out       The polarization basis of the reflected ray, its mirror image by the surface
+ *  @param n_surface Unit surface normal, in either sense
+ *  @return          {from in to the plane of incidence, from the plane of incidence to out}
+ */
+std::pair<muelmat, muelmat> plane_of_incidence_rotation(const polarization_basis& in,
+                                                        const polarization_basis& out,
+                                                        const Vector3&            n_surface);
 
 /** Fresnel reflection Mueller matrix for specular reflection off a
  *  surface with arbitrary tilt: fresnel_reflectance_nonspecular into the

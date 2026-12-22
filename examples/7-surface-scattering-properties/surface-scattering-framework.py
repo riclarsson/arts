@@ -21,8 +21,12 @@ refl2d_data=np.random.rand(len(freq2d),len(lat),len(lon))
 refl2d=paa3.SpectralGeodeticField3(data=refl2d_data, grids=(freq2d,lat,lon))
 
 
-Lambertian=paa3.LambertianSurfaceScatterer(refl1d)
-LambertianField=paa3.LambertianSurfaceScatterer(refl2d)
+surf_spectral_field=paa3.SurfaceSpectralField()
+surf_spectral_field['type1 reflectivity']=refl1d
+surf_spectral_field['types2 reflectivity']=refl2d
+
+Lambertian=paa3.LambertianSurfaceScatterer('type1 reflectivity')
+LambertianField=paa3.LambertianSurfaceScatterer('types2 reflectivity')
 
 surface_models=paa3.MapOfSurfaceScatteringModel()
 surface_models.add('type1',Lambertian)

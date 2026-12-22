@@ -1,28 +1,19 @@
-#include <arts_conversions.h>
 #include <arts_omp.h>
 #include <geodetic.h>
 #include <sun.h>
 #include <sun_methods.h>
+#include <surface_scattering/specular.h>
+#include <surface_scattering/surface_parameter.h>
 #include <workspace.h>
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <optional>
 
 #include "rtepack.h"
 
 namespace {
-Vector2 specular_losNormal(const Vector2& normal, const Vector2& los, const Vector3& pos, const Vector2& ell) {
-  const auto [ecef_pos, ecef_los] = geodetic_los2ecef(pos, los, ell);
-  const auto [_, ecef_normal]     = geodetic_los2ecef(pos, normal, ell);
-
-  // Specular direction is 2(dn*di)dn-di, where dn is the normal vector
-  const Numeric fac       = 2 * dot(ecef_normal, ecef_los);
-  const Vector3 ecef_spec = {
-      fac * ecef_normal[0] - ecef_los[0], fac * ecef_normal[1] - ecef_los[1], fac * ecef_normal[2] - ecef_los[2]};
-
-  return ecef2geodetic_los(ecef_pos, normalized(ecef_spec), ell).second;
-}
-
 void require_surface_scattering_init(const StokvecVector& spectral_rad,
                                      const StokvecMatrix& spectral_rad_jac,
                                      const Size           nf,
@@ -40,6 +31,96 @@ Expected shapes ({}) and ({}, {}), got shapes {:B,} and {:B,}.)--",
                      nq,
                      spectral_rad.shape(),
                      spectral_rad_jac.shape());
+}
+
+//! The surface properties that are Jacobian targets, and how their values at a position depend on the model state
+struct SurfaceParameters {
+  std::vector<surface_scattering::SurfaceParameter> parameters;
+
+  //! The state elements and their weights for each parameter, at each frequency or, for those of surf_field, just once
+  std::vector<std::vector<FlatWeights>> weights;
+
+  SurfaceParameters(const JacobianTargets&      jac_targets,
+                    const SurfaceField&         surf_field,
+                    const SurfaceSpectralField& surf_spectral_field,
+                    const AscendingGrid&        freq_grid,
+                    const Numeric               lat,
+                    const Numeric               lon) {
+    // By the stored values of each target or, for the data of a model, by those of its inputs, see jac_targetsFinalize
+    SurfaceKeyedFlatWeights derivatives;
+    for (const auto& target : jac_targets.surf) {
+      parameters.push_back({.key = target.type, .d = target.d});
+      std::ignore = surf_field.single_value(derivatives, target.type, lat, lon);
+      jac_targets.state_weights(weights.emplace_back(1).front(), derivatives);
+    }
+
+    for (const auto& target : jac_targets.surf_spectral) {
+      parameters.push_back({.key = target.type, .d = target.d});
+      const SurfaceSpectralData& data   = surf_spectral_field[target.type];
+      std::vector<FlatWeights>&  states = weights.emplace_back(freq_grid.size());
+      for (Size iv = 0; iv < freq_grid.size(); iv++) {
+        data.flat_weight(states[iv], freq_grid[iv], lat, lon);
+        for (auto& state : states[iv]) state.first += static_cast<Index>(target.x_start);
+      }
+    }
+  }
+
+  [[nodiscard]] const FlatWeights& state_weights(const Size k, const Size iv) const {
+    return weights[k].size() == 1 ? weights[k].front() : weights[k][iv];
+  }
+};
+
+using SurfaceProperties = surface_scattering::SurfaceScatteringModelProperties;
+
+//! A BRDF at each frequency from one incoming into the first outgoing direction, or nothing if it is missing
+MuelmatVector at_directions(const std::optional<surface_scattering::BRDFMatrix>& brdf,
+                            const Size                                           i_za = 0,
+                            const Size                                           i_aa = 0) {
+  return brdf ? MuelmatVector{(*brdf)[joker, i_za, i_aa, 0, 0]} : MuelmatVector{};
+}
+
+//! An emissivity at each frequency into the first outgoing direction, or nothing if it is missing
+MuelmatVector at_directions(const std::optional<surface_scattering::EmissivityVector>& emissivity) {
+  return emissivity ? MuelmatVector{(*emissivity)[joker, 0, 0]} : MuelmatVector{};
+}
+
+/** Adds what a surface makes of radiation, w * M * rad, and its derivatives
+ *
+ * The derivatives are those of the radiation, and those of M by the surface
+ * properties that are Jacobian targets.
+ *
+ * @param properties The properties of the surface and their derivatives by surface.parameters
+ * @param component  Gives M at each frequency from the properties or from a derivative of them, nothing for zero
+ * @param rad        The radiation that comes in or from below, at each frequency
+ * @param rad_jac    Its derivatives by the model state
+ * @param w          A factor
+ */
+void add_surface_radiation(StokvecVector&                                                spectral_rad,
+                           StokvecMatrix&                                                spectral_rad_jac,
+                           const SurfaceParameters&                                      surface,
+                           const SurfaceProperties&                                      properties,
+                           const std::function<MuelmatVector(const SurfaceProperties&)>& component,
+                           const StokvecConstVectorView&                                 rad,
+                           const StokvecConstMatrixView&                                 rad_jac,
+                           const Numeric                                                 w = 1.0) {
+  const MuelmatVector        M = component(properties);
+  std::vector<MuelmatVector> dM(properties.derivatives.size());
+  stdr::transform(properties.derivatives, dM.begin(), component);
+
+#pragma omp parallel for if (not arts_omp_in_parallel())
+  for (Size iv = 0; iv < spectral_rad.size(); iv++) {
+    if (not M.empty()) {
+      const Muelmat wM  = w * M[iv];
+      spectral_rad[iv] += wM * rad[iv];
+      for (Index ix = 0; ix < spectral_rad_jac.ncols(); ix++) spectral_rad_jac[iv, ix] += wM * rad_jac[iv, ix];
+    }
+
+    for (Size k = 0; k < dM.size(); k++) {
+      if (dM[k].empty()) continue;
+      const Stokvec drad = w * (dM[k][iv] * rad[iv]);
+      for (const auto& [ix, weight] : surface.state_weights(k, iv)) spectral_rad_jac[iv, ix] += weight * drad;
+    }
+  }
 }
 }  // namespace
 
@@ -64,39 +145,24 @@ surf_field:
 )--",
                      surf_field);
 
-  const auto&        pos        = ray_point.pos;
-  const auto&        los        = ray_point.los;
-  const auto&        ell        = surf_field.ellipsoid;
-  const Numeric      lat        = pos[1];
-  const Numeric      lon        = pos[2];
-  const SurfacePoint surf_point = surf_field.at(lat, lon);
+  const SurfacePoint surf_point = surf_field.at(ray_point.latitude(), ray_point.longitude());
   const Numeric      n1         = ray_point.nreal;
   const Numeric      n2         = surf_point[refraction_target];
   const Size         nf         = freq_grid.size();
 
+  const surface_scattering::SpecularReflection reflection(ray_point.los, surf_point);
+
   spectral_surf_refl.resize(nf);
   spectral_surf_refl_jac.resize(jac_targets.target_count(), nf);
 
-  // Incidence angle [deg] from the normal; the path los and the surface normal
-  // are in opposite senses, so the angle between them is not the incidence angle
-  const Numeric theta = Conversion::rad2deg(std::acos(std::clamp(
-      std::abs(dot(geodetic_los2ecef(pos, los, ell).second, geodetic_los2ecef(pos, surf_point.normal, ell).second)),
-      Numeric{0},
-      Numeric{1})));
-
-  const auto [Rv, Rh] = fresnel(n1, n2, theta);
-
-  const Muelmat R        = rtepack::fresnel_reflectance(Rv, Rh);
+  const Muelmat R        = reflection(surface_scattering::fresnel_reflectance(n1, n2, reflection.angle));
   spectral_surf_refl     = R;
   spectral_surf_refl_jac = Muelmat{0.0};
 
   for (auto& target : jac_targets.surf) {
     if (target.type == refraction_target) {
-      const auto [Rv2, Rh2] = fresnel(n1, n2 + 1e-3, theta);
-
-      const Muelmat dR = 1000. * (rtepack::fresnel_reflectance(Rv2, Rh2) - R);
-
-      spectral_surf_refl_jac[target.target_pos] = dR;
+      spectral_surf_refl_jac[target.target_pos] =
+          reflection(surface_scattering::fresnel_reflectance_derivative(n1, n2, reflection.angle));
     }
   }
 }
@@ -135,12 +201,14 @@ surf_field:
   spectral_surf_refl_jac.resize(jac_targets.target_count(), nf);
 
   // An isotropic mirror, Rv = -Rh = sqrt(R): a power reflectance has no phase between them
-  spectral_surf_refl     = rtepack::power_reflectance(R);
+  const surface_scattering::SpecularReflection reflection(ray_point.los, surf_point);
+
+  spectral_surf_refl     = reflection(rtepack::power_reflectance(R));
   spectral_surf_refl_jac = Muelmat{0.0};
 
   for (auto& target : jac_targets.surf) {
     if (target.type == reflectance_target) {
-      spectral_surf_refl_jac[target.target_pos] = rtepack::power_reflectance(1.0);
+      spectral_surf_refl_jac[target.target_pos] = reflection(rtepack::power_reflectance(1.0));
     }
   }
 }
@@ -181,7 +249,7 @@ void spectral_radSurfaceReflectance(const Workspace&               ws,
                                    spectral_surf_refl_agenda);
 
   // Get the direction of the incoming radiation
-  const Vector2 los = specular_losNormal(surf_point.normal, ray_point.los, ray_point.pos, surf_field.ellipsoid);
+  const Vector2 los = surface_scattering::mirror_los(ray_point.los, surf_point);
 
   ArrayOfPropagationPathPoint ray_path;
   StokvecVector               spectral_rad_surface;
@@ -324,6 +392,7 @@ void spectral_radSurfaceScatteringDiffuse(const Workspace&                   ws,
                                           const AtmField&                    atm_field,
                                           const SurfaceField&                surf_field,
                                           const SubsurfaceField&             subsurf_field,
+                                          const SurfaceSpectralField&        surf_spectral_field,
                                           const MapOfSurfaceScatteringModel& surf_models,
                                           const JacobianTargets&             jac_targets,
                                           const PropagationPathPoint&        ray_point,
@@ -363,9 +432,18 @@ void spectral_radSurfaceScatteringDiffuse(const Workspace&                   ws,
   const SurfacePoint surf_point = surf_field.at(ray_point.pos[1], ray_point.pos[2]);
 
   // get the emissivity matrix and BRDF matrix, which are members of surface_props
-  const surface_scattering::SurfaceScatteringModelProperties surface_props =
-      surf_models.get_surface_scattering_model_properties(
-          surf_point, ray_point.pos[1], ray_point.pos[2], freq_grid, zen_grid, az_grid, za_out, aa_out);
+  const SurfaceParameters surface(
+      jac_targets, surf_field, surf_spectral_field, freq_grid, ray_point.latitude(), ray_point.longitude());
+  const SurfaceProperties surface_props = surf_models.get_surface_scattering_model_properties(surf_point,
+                                                                                              surf_spectral_field,
+                                                                                              ray_point.latitude(),
+                                                                                              ray_point.longitude(),
+                                                                                              freq_grid,
+                                                                                              zen_grid,
+                                                                                              az_grid,
+                                                                                              za_out,
+                                                                                              aa_out,
+                                                                                              surface.parameters);
 
   // get the subsurface emission
   StokvecVector spectral_rad_surface;
@@ -451,62 +529,30 @@ void spectral_radSurfaceScatteringDiffuse(const Workspace&                   ws,
 
   if (not error.empty()) arts::user_error(error);
 
-  // Calculate scattered radiation
-  StokvecVector spectral_rad_scattered(freq_grid.size());
-  StokvecMatrix spectral_rad_scattered_jac(freq_grid.size(), jac_targets.x_size());
-
   // integrate over the incoming directions to get the scattered upward radiation
-  // The frequency axis is the parallel axis: each frequency accumulates independently,
-  // and the BRDF is loaded once per (frequency, direction) and shared between the
-  // radiance and the jacobian accumulation.  A missing diffuse BRDF means no
-  // diffuse scattering at all: the scattered term stays zero.
-  if (surface_props.brdf_matrix_diffuse) {
-    const surface_scattering::BRDFMatrix& brdf = *surface_props.brdf_matrix_diffuse;
-    for (Size i_za = 0; i_za < zen_grid.size(); i_za++) {
-      for (Size i_aa = 0; i_aa < az_grid.size(); i_aa++) {
-        const Numeric w = zen_grid_weights[i_za] * az_grid_weights[i_aa];
-
-#pragma omp parallel for if (not arts_omp_in_parallel())
-        for (Size i_f = 0; i_f < freq_grid.size(); i_f++) {
-          const Muelmat R = brdf[i_f, i_za, i_aa, 0, 0];
-
-          spectral_rad_scattered[i_f] += R * spectral_rad_incoming[i_za, i_aa, i_f] * w;
-
-          //Calculate scattered upward radiation jacobian
-          //For now, there is no jacobian for the surface scattering model!!!
-          for (Size i_jac = 0; i_jac < jac_targets.x_size(); i_jac++) {
-            spectral_rad_scattered_jac[i_f, i_jac] += R * spectral_rad_incoming_jac[i_za, i_aa, i_f, i_jac] * w;
-          }
-        }
-      }
+  for (Size i_za = 0; i_za < zen_grid.size(); i_za++) {
+    for (Size i_aa = 0; i_aa < az_grid.size(); i_aa++) {
+      add_surface_radiation(
+          spectral_rad,
+          spectral_rad_jac,
+          surface,
+          surface_props,
+          [&](const SurfaceProperties& x) { return at_directions(x.brdf_matrix_diffuse, i_za, i_aa); },
+          spectral_rad_incoming[i_za, i_aa],
+          spectral_rad_incoming_jac[i_za, i_aa],
+          zen_grid_weights[i_za] * az_grid_weights[i_aa]);
     }
   }
 
-  // A missing diffuse emissivity means zero emissivity: the subsurface
-  // emission and its jacobian contribute nothing and are skipped entirely
-  if (surface_props.emissivity_vector_diffuse) {
-    const surface_scattering::EmissivityVector& emiss = *surface_props.emissivity_vector_diffuse;
-
-    // Calculate upward emission
-    for (Size i_f = 0; i_f < freq_grid.size(); i_f++) {
-      spectral_rad_surface[i_f] = emiss[i_f, 0, 0] * spectral_rad_surface[i_f];
-    }
-
-    //Calculate jacobian for subsurface emission
-    //For now, there is no jacobian for the surface scattering model!!!
-    StokvecMatrix spectral_rad_jac_subsurface(freq_grid.size(), jac_targets.x_size());
-    for (Size i_f = 0; i_f < freq_grid.size(); i_f++) {
-      for (Size i_jac = 0; i_jac < jac_targets.x_size(); i_jac++) {
-        spectral_rad_jac_subsurface[i_f, i_jac] = emiss[i_f, 0, 0] * spectral_rad_jac_surface[i_f, i_jac];
-      }
-    }
-
-    spectral_rad     += spectral_rad_surface;
-    spectral_rad_jac += spectral_rad_jac_subsurface;
-  }
-
-  spectral_rad     += spectral_rad_scattered;
-  spectral_rad_jac += spectral_rad_scattered_jac;
+  // and the upward emission
+  add_surface_radiation(
+      spectral_rad,
+      spectral_rad_jac,
+      surface,
+      surface_props,
+      [](const SurfaceProperties& x) { return at_directions(x.emissivity_vector_diffuse); },
+      spectral_rad_surface,
+      spectral_rad_jac_surface);
 }
 ARTS_METHOD_ERROR_CATCH
 
@@ -517,6 +563,7 @@ void spectral_radSurfaceScatteringSpecular(const Workspace&                   ws
                                            const AtmField&                    atm_field,
                                            const SurfaceField&                surf_field,
                                            const SubsurfaceField&             subsurf_field,
+                                           const SurfaceSpectralField&        surf_spectral_field,
                                            const MapOfSurfaceScatteringModel& surf_models,
                                            const JacobianTargets&             jac_targets,
                                            const PropagationPathPoint&        ray_point,
@@ -538,7 +585,7 @@ void spectral_radSurfaceScatteringSpecular(const Workspace&                   ws
 
   // Incoming direction is the mirror reflection of the outgoing direction
   // about the local surface normal (see spectral_radSurfaceReflectance)
-  const Vector2 los_in = specular_losNormal(surf_point.normal, ray_point.los, ray_point.pos, surf_field.ellipsoid);
+  const Vector2 los_in = surface_scattering::mirror_los(ray_point.los, surf_point);
 
   // Sun-beam exclusion, the same geometric disc test as the first gate of
   // spectral_radSurfaceScatteringSpecularDirect.  When the caller chains that
@@ -561,9 +608,18 @@ void spectral_radSurfaceScatteringSpecular(const Workspace&                   ws
   const Vector za_out{ray_point.los[0]};
   const Vector aa_out{ray_point.los[1]};
 
-  const surface_scattering::SurfaceScatteringModelProperties surface_props =
-      surf_models.get_surface_scattering_model_properties(
-          surf_point, ray_point.pos[1], ray_point.pos[2], freq_grid, za_in, aa_in, za_out, aa_out);
+  const SurfaceParameters surface(
+      jac_targets, surf_field, surf_spectral_field, freq_grid, ray_point.latitude(), ray_point.longitude());
+  const SurfaceProperties surface_props = surf_models.get_surface_scattering_model_properties(surf_point,
+                                                                                              surf_spectral_field,
+                                                                                              ray_point.latitude(),
+                                                                                              ray_point.longitude(),
+                                                                                              freq_grid,
+                                                                                              za_in,
+                                                                                              aa_in,
+                                                                                              za_out,
+                                                                                              aa_out,
+                                                                                              surface.parameters);
 
   // get the subsurface emission
   StokvecVector spectral_rad_surface;
@@ -578,15 +634,11 @@ void spectral_radSurfaceScatteringSpecular(const Workspace&                   ws
                                   subsurf_field,
                                   spectral_rad_closed_surf_agenda);
 
-  // get the incoming radiation from the single specular direction, unless the
-  // direction is gated off by the sun-beam exclusion; the zero pair then keeps
-  // the reflected term zero without touching the accumulation loops
-  StokvecVector spectral_rad_incoming(nf);
-  spectral_rad_incoming = 0.0;
-  StokvecMatrix spectral_rad_incoming_jac(nf, nq);
-  spectral_rad_incoming_jac = Stokvec{0.0, 0.0, 0.0, 0.0};
-
+  // the reflected radiation from the single specular direction, unless the
+  // direction is gated off by the sun-beam exclusion
   if (not sun_in_mirror) {
+    StokvecVector spectral_rad_incoming;
+    StokvecMatrix spectral_rad_incoming_jac;
     spectral_rad_incoming_agendaExecute(ws,
                                         spectral_rad_incoming,
                                         spectral_rad_incoming_jac,
@@ -598,53 +650,26 @@ void spectral_radSurfaceScatteringSpecular(const Workspace&                   ws
                                         surf_field,
                                         subsurf_field,
                                         spectral_rad_incoming_agenda);
+
+    add_surface_radiation(
+        spectral_rad,
+        spectral_rad_jac,
+        surface,
+        surface_props,
+        [](const SurfaceProperties& x) { return at_directions(x.brdf_matrix_specular); },
+        spectral_rad_incoming,
+        spectral_rad_incoming_jac);
   }
 
-  // Calculate reflected radiation (no angular integration: single direction)
-  // A missing specular BRDF means no specular reflection: the term stays zero
-  StokvecVector spectral_rad_reflected(nf);
-  spectral_rad_reflected = 0.0;
-  StokvecMatrix spectral_rad_reflected_jac(nf, nq);
-  spectral_rad_reflected_jac = Stokvec{0.0, 0.0, 0.0, 0.0};
-
-  // For now, there is no jacobian for the surface scattering model!!!
-  if (surface_props.brdf_matrix_specular) {
-    const surface_scattering::BRDFMatrix& brdf = *surface_props.brdf_matrix_specular;
-#pragma omp parallel for if (not arts_omp_in_parallel())
-    for (Size i_f = 0; i_f < nf; i_f++) {
-      spectral_rad_reflected[i_f] += brdf[i_f, 0, 0, 0, 0] * spectral_rad_incoming[i_f];
-    }
-#pragma omp parallel for collapse(2) if (not arts_omp_in_parallel())
-    for (Size i_f = 0; i_f < nf; i_f++) {
-      for (Size i_jac = 0; i_jac < nq; i_jac++) {
-        spectral_rad_reflected_jac[i_f, i_jac] = brdf[i_f, 0, 0, 0, 0] * spectral_rad_incoming_jac[i_f, i_jac];
-      }
-    }
-  }
-
-  spectral_rad     += spectral_rad_reflected;
-  spectral_rad_jac += spectral_rad_reflected_jac;
-
-  // A missing specular emissivity means zero emissivity: the subsurface
-  // emission and its jacobian contribute nothing and are skipped entirely
-  if (surface_props.emissivity_vector_specular) {
-    const surface_scattering::EmissivityVector& emiss = *surface_props.emissivity_vector_specular;
-
-    // Calculate upward emission with the specular emissivity
-    // For now, there is no jacobian for the surface scattering model!!!
-#pragma omp parallel for if (not arts_omp_in_parallel())
-    for (Size i_f = 0; i_f < nf; i_f++) { spectral_rad_surface[i_f] = emiss[i_f, 0, 0] * spectral_rad_surface[i_f]; }
-    StokvecMatrix spectral_rad_jac_subsurface(nf, nq);
-#pragma omp parallel for collapse(2) if (not arts_omp_in_parallel())
-    for (Size i_f = 0; i_f < nf; i_f++) {
-      for (Size i_jac = 0; i_jac < nq; i_jac++) {
-        spectral_rad_jac_subsurface[i_f, i_jac] = emiss[i_f, 0, 0] * spectral_rad_jac_surface[i_f, i_jac];
-      }
-    }
-
-    spectral_rad     += spectral_rad_surface;
-    spectral_rad_jac += spectral_rad_jac_subsurface;
-  }
+  // and the upward emission
+  add_surface_radiation(
+      spectral_rad,
+      spectral_rad_jac,
+      surface,
+      surface_props,
+      [](const SurfaceProperties& x) { return at_directions(x.emissivity_vector_specular); },
+      spectral_rad_surface,
+      spectral_rad_jac_surface);
 }
 ARTS_METHOD_ERROR_CATCH
 
@@ -655,6 +680,7 @@ void spectral_radSurfaceScatteringSpecularDirect(const Workspace&               
                                                  const AtmField&                    atm_field,
                                                  const SurfaceField&                surf_field,
                                                  const SubsurfaceField&             subsurf_field,
+                                                 const SurfaceSpectralField&        surf_spectral_field,
                                                  const MapOfSurfaceScatteringModel& surf_models,
                                                  const JacobianTargets&             jac_targets,
                                                  const PropagationPathPoint&        ray_point,
@@ -681,7 +707,7 @@ void spectral_radSurfaceScatteringSpecularDirect(const Workspace&               
   // the local surface normal.  It is stored as the looking direction towards the
   // beam source that mirrors into the ray direction, i.e. directly comparable
   // with sun_geometric_los and the obs_los of spectral_rad_incoming_agenda.
-  const Vector2 los_spec = specular_losNormal(surf_point.normal, ray_point.los, ray_point.pos, surf_field.ellipsoid);
+  const Vector2 los_spec = surface_scattering::mirror_los(ray_point.los, surf_point);
 
   // Single outgoing (ray) direction; the incoming directions are the sun beams
   const Vector za_out{ray_point.los[0]};
@@ -690,10 +716,8 @@ void spectral_radSurfaceScatteringSpecularDirect(const Workspace&               
   // ECEF image of the glint direction, used for the refractive disc re-test
   const auto [_, ecef_los_spec] = geodetic_los2ecef(ray_point.pos, los_spec, surf_field.ellipsoid);
 
-  StokvecVector spectral_rad_scattered(nf);
-  spectral_rad_scattered = 0.0;
-  StokvecMatrix spectral_rad_scattered_jac(nf, nq);
-  spectral_rad_scattered_jac = Stokvec{0.0, 0.0, 0.0, 0.0};
+  const SurfaceParameters surface(
+      jac_targets, surf_field, surf_spectral_field, freq_grid, ray_point.latitude(), ray_point.longitude());
 
   // One delta-function beam per sun, contributions summed; no suns means no
   // scattered term at all
@@ -719,9 +743,16 @@ void spectral_radSurfaceScatteringSpecularDirect(const Workspace&               
     const Vector za_in{los_in[0]};
     const Vector aa_in{los_in[1]};
 
-    const surface_scattering::SurfaceScatteringModelProperties sun_props =
-        surf_models.get_surface_scattering_model_properties(
-            surf_point, ray_point.pos[1], ray_point.pos[2], freq_grid, za_in, aa_in, za_out, aa_out);
+    const SurfaceProperties sun_props = surf_models.get_surface_scattering_model_properties(surf_point,
+                                                                                            surf_spectral_field,
+                                                                                            ray_point.latitude(),
+                                                                                            ray_point.longitude(),
+                                                                                            freq_grid,
+                                                                                            za_in,
+                                                                                            aa_in,
+                                                                                            za_out,
+                                                                                            aa_out,
+                                                                                            surface.parameters);
 
     // get the incoming radiation from this single beam direction
     StokvecVector spectral_rad_incoming;
@@ -740,21 +771,14 @@ void spectral_radSurfaceScatteringSpecularDirect(const Workspace&               
 
     // No quadrature weights: the beam radiance is delta-weighted; radiance is
     // conserved by specular reflection so BRDF * I_in is the exact normalisation
-    // For now, there is no jacobian for the surface scattering model!!!
-    // A missing specular BRDF means no specular scattering for this beam
-    if (sun_props.brdf_matrix_specular) {
-      const surface_scattering::BRDFMatrix& brdf = *sun_props.brdf_matrix_specular;
-#pragma omp parallel for if (not arts_omp_in_parallel())
-      for (Size i_f = 0; i_f < nf; i_f++) {
-        spectral_rad_scattered[i_f] += brdf[i_f, 0, 0, 0, 0] * spectral_rad_incoming[i_f];
-      }
-#pragma omp parallel for collapse(2) if (not arts_omp_in_parallel())
-      for (Size i_f = 0; i_f < nf; i_f++) {
-        for (Size i_jac = 0; i_jac < nq; i_jac++) {
-          spectral_rad_scattered_jac[i_f, i_jac] += brdf[i_f, 0, 0, 0, 0] * spectral_rad_incoming_jac[i_f, i_jac];
-        }
-      }
-    }
+    add_surface_radiation(
+        spectral_rad,
+        spectral_rad_jac,
+        surface,
+        sun_props,
+        [](const SurfaceProperties& x) { return at_directions(x.brdf_matrix_specular); },
+        spectral_rad_incoming,
+        spectral_rad_incoming_jac);
   }
 
   // Sub-surface emission with the specular emissivity.  The whole term is
@@ -764,8 +788,16 @@ void spectral_radSurfaceScatteringSpecularDirect(const Workspace&               
   if (include_emission) {
     // The specular emissivity depends only on the outgoing direction, so it is
     // evaluated once here with a dummy incidence for the emission term
-    const auto emission_props = surf_models.get_surface_scattering_model_properties(
-        surf_point, ray_point.pos[1], ray_point.pos[2], freq_grid, Vector{0.0}, Vector{0.0}, za_out, aa_out);
+    const SurfaceProperties emission_props = surf_models.get_surface_scattering_model_properties(surf_point,
+                                                                                                 surf_spectral_field,
+                                                                                                 ray_point.latitude(),
+                                                                                                 ray_point.longitude(),
+                                                                                                 freq_grid,
+                                                                                                 Vector{0.0},
+                                                                                                 Vector{0.0},
+                                                                                                 za_out,
+                                                                                                 aa_out,
+                                                                                                 surface.parameters);
 
     // get the subsurface emission
     StokvecVector spectral_rad_surface;
@@ -780,24 +812,15 @@ void spectral_radSurfaceScatteringSpecularDirect(const Workspace&               
                                     subsurf_field,
                                     spectral_rad_closed_surf_agenda);
 
-    // Calculate upward emission with the specular emissivity.  A missing
-    // specular emissivity means zero emissivity: nothing to add
-    // For now, there is no jacobian for the surface scattering model!!!
-    if (emission_props.emissivity_vector_specular) {
-      const surface_scattering::EmissivityVector& emiss = *emission_props.emissivity_vector_specular;
-#pragma omp parallel for if (not arts_omp_in_parallel())
-      for (Size i_f = 0; i_f < nf; i_f++) { spectral_rad[i_f] += emiss[i_f, 0, 0] * spectral_rad_surface[i_f]; }
-#pragma omp parallel for collapse(2) if (not arts_omp_in_parallel())
-      for (Size i_f = 0; i_f < nf; i_f++) {
-        for (Size i_jac = 0; i_jac < nq; i_jac++) {
-          spectral_rad_jac[i_f, i_jac] += emiss[i_f, 0, 0] * spectral_rad_jac_surface[i_f, i_jac];
-        }
-      }
-    }
+    add_surface_radiation(
+        spectral_rad,
+        spectral_rad_jac,
+        surface,
+        emission_props,
+        [](const SurfaceProperties& x) { return at_directions(x.emissivity_vector_specular); },
+        spectral_rad_surface,
+        spectral_rad_jac_surface);
   }
-
-  spectral_rad     += spectral_rad_scattered;
-  spectral_rad_jac += spectral_rad_scattered_jac;
 }
 ARTS_METHOD_ERROR_CATCH
 
@@ -808,6 +831,7 @@ void spectral_radSurfaceScatteringDiffuseDirect(const Workspace&                
                                                 const AtmField&                    atm_field,
                                                 const SurfaceField&                surf_field,
                                                 const SubsurfaceField&             subsurf_field,
+                                                const SurfaceSpectralField&        surf_spectral_field,
                                                 const MapOfSurfaceScatteringModel& surf_models,
                                                 const JacobianTargets&             jac_targets,
                                                 const PropagationPathPoint&        ray_point,
@@ -849,10 +873,8 @@ void spectral_radSurfaceScatteringDiffuseDirect(const Workspace&                
     return -dot(ecef_los_in, ecef_normal);
   };
 
-  StokvecVector spectral_rad_scattered(nf);
-  spectral_rad_scattered = 0.0;
-  StokvecMatrix spectral_rad_scattered_jac(nf, nq);
-  spectral_rad_scattered_jac = Stokvec{0.0, 0.0, 0.0, 0.0};
+  const SurfaceParameters surface(
+      jac_targets, surf_field, surf_spectral_field, freq_grid, ray_point.latitude(), ray_point.longitude());
 
   // One delta-function beam per sun, contributions summed; no suns means no
   // scattered term at all
@@ -869,9 +891,16 @@ void spectral_radSurfaceScatteringDiffuseDirect(const Workspace&                
     const Vector za_in{los[0]};
     const Vector aa_in{los[1]};
 
-    const surface_scattering::SurfaceScatteringModelProperties sun_props =
-        surf_models.get_surface_scattering_model_properties(
-            surf_point, ray_point.pos[1], ray_point.pos[2], freq_grid, za_in, aa_in, za_out, aa_out);
+    const SurfaceProperties sun_props = surf_models.get_surface_scattering_model_properties(surf_point,
+                                                                                            surf_spectral_field,
+                                                                                            ray_point.latitude(),
+                                                                                            ray_point.longitude(),
+                                                                                            freq_grid,
+                                                                                            za_in,
+                                                                                            aa_in,
+                                                                                            za_out,
+                                                                                            aa_out,
+                                                                                            surface.parameters);
 
     // get the incoming radiation from this single beam direction
     StokvecVector spectral_rad_incoming;
@@ -890,24 +919,16 @@ void spectral_radSurfaceScatteringDiffuseDirect(const Workspace&                
 
     // No quadrature weights: the beam radiance is delta-weighted, but the
     // projected-area factor cos(theta_inc) at the actual surface normal still
-    // applies.  For now, there is no jacobian for the surface scattering model!!!
-    // A missing diffuse BRDF means no diffuse scattering for this beam
-    if (sun_props.brdf_matrix_diffuse) {
-      const surface_scattering::BRDFMatrix& brdf = *sun_props.brdf_matrix_diffuse;
-
-#pragma omp parallel for if (not arts_omp_in_parallel())
-      for (Size i_f = 0; i_f < nf; i_f++) {
-        spectral_rad_scattered[i_f] += cos_inc * brdf[i_f, 0, 0, 0, 0] * spectral_rad_incoming[i_f];
-      }
-
-#pragma omp parallel for collapse(2) if (not arts_omp_in_parallel())
-      for (Size i_f = 0; i_f < nf; i_f++) {
-        for (Size i_jac = 0; i_jac < nq; i_jac++) {
-          spectral_rad_scattered_jac[i_f, i_jac] +=
-              cos_inc * brdf[i_f, 0, 0, 0, 0] * spectral_rad_incoming_jac[i_f, i_jac];
-        }
-      }
-    }
+    // applies
+    add_surface_radiation(
+        spectral_rad,
+        spectral_rad_jac,
+        surface,
+        sun_props,
+        [](const SurfaceProperties& x) { return at_directions(x.brdf_matrix_diffuse); },
+        spectral_rad_incoming,
+        spectral_rad_incoming_jac,
+        cos_inc);
   }
 
   // Sub-surface emission with the diffuse emissivity.  The whole term is
@@ -917,8 +938,16 @@ void spectral_radSurfaceScatteringDiffuseDirect(const Workspace&                
   if (include_emission) {
     // The diffuse emissivity depends only on the outgoing direction, so it is
     // evaluated once here with a dummy incidence for the emission term
-    const auto emission_props = surf_models.get_surface_scattering_model_properties(
-        surf_point, ray_point.pos[1], ray_point.pos[2], freq_grid, Vector{0.0}, Vector{0.0}, za_out, aa_out);
+    const SurfaceProperties emission_props = surf_models.get_surface_scattering_model_properties(surf_point,
+                                                                                                 surf_spectral_field,
+                                                                                                 ray_point.latitude(),
+                                                                                                 ray_point.longitude(),
+                                                                                                 freq_grid,
+                                                                                                 Vector{0.0},
+                                                                                                 Vector{0.0},
+                                                                                                 za_out,
+                                                                                                 aa_out,
+                                                                                                 surface.parameters);
 
     // get the subsurface emission
     StokvecVector spectral_rad_surface;
@@ -933,23 +962,14 @@ void spectral_radSurfaceScatteringDiffuseDirect(const Workspace&                
                                     subsurf_field,
                                     spectral_rad_closed_surf_agenda);
 
-    // Calculate upward emission with the diffuse emissivity.  A missing
-    // diffuse emissivity means zero emissivity: nothing to add
-    // For now, there is no jacobian for the surface scattering model!!!
-    if (emission_props.emissivity_vector_diffuse) {
-      const surface_scattering::EmissivityVector& emiss = *emission_props.emissivity_vector_diffuse;
-#pragma omp parallel for if (not arts_omp_in_parallel())
-      for (Size i_f = 0; i_f < nf; i_f++) { spectral_rad[i_f] += emiss[i_f, 0, 0] * spectral_rad_surface[i_f]; }
-#pragma omp parallel for collapse(2) if (not arts_omp_in_parallel())
-      for (Size i_f = 0; i_f < nf; i_f++) {
-        for (Size i_jac = 0; i_jac < nq; i_jac++) {
-          spectral_rad_jac[i_f, i_jac] += emiss[i_f, 0, 0] * spectral_rad_jac_surface[i_f, i_jac];
-        }
-      }
-    }
+    add_surface_radiation(
+        spectral_rad,
+        spectral_rad_jac,
+        surface,
+        emission_props,
+        [](const SurfaceProperties& x) { return at_directions(x.emissivity_vector_diffuse); },
+        spectral_rad_surface,
+        spectral_rad_jac_surface);
   }
-
-  spectral_rad     += spectral_rad_scattered;
-  spectral_rad_jac += spectral_rad_scattered_jac;
 }
 ARTS_METHOD_ERROR_CATCH

@@ -2,77 +2,50 @@
 
 #include <xml_io_base.h>
 
-#include <algorithm>
-
 #include "rtepack.h"
 
 namespace surface_scattering {
 
-namespace {
-
-/** Compute Lambertian BRDF and emissivity from a per-frequency reflectivity vector.
- *
- * @param r_data  Reflectivity values (one per frequency); may be raw interpolated
- *                output (not yet clamped).
- * @param nf      Number of frequencies (== r_data.size() == f_grid.size()).
- * @param nzi     Number of incoming zenith angles.
- * @param nai     Number of incoming azimuth angles.
- * @param nzs     Number of scattering zenith angles.
- * @param nas     Number of scattering azimuth angles.
- */
-SurfaceScatteringModelProperties lambertian_properties(
-    const auto& r_data, Index nf, Index nzi, Index nai, Index nzs, Index nas) {
-  MuelmatTensor5 brdf(nf, nzi, nai, nzs, nas, rtepack::muelmat{0.0});
-  MuelmatTensor3 emissivity(nf, nzs, nas, rtepack::muelmat{0.0});
-
-  // Only the [0,0] element is non-zero; it is set per frequency below
-  Muelmat isotropic_brdf{0.0};
-  Muelmat isotropic_emissivity{0.0};
-
-  for (Index f = 0; f < nf; ++f) {
-    const Numeric r = std::clamp(r_data[f], Numeric{0}, Numeric{1});
-
-    isotropic_brdf[0, 0]       = r;
-    isotropic_emissivity[0, 0] = 1.0 - r;
-
-    for (Index zi = 0; zi < nzi; ++zi)
-      for (Index ai = 0; ai < nai; ++ai)
-        for (Index zs = 0; zs < nzs; ++zs)
-          for (Index as = 0; as < nas; ++as) brdf[f, zi, ai, zs, as] = isotropic_brdf;
-    for (Index zs = 0; zs < nzs; ++zs)
-      for (Index as = 0; as < nas; ++as) emissivity[f, zs, as] = isotropic_emissivity;
-  }
-
-  // Lambertian scattering has no specular component; those stay missing
-  // (std::nullopt) so consumers read them as zero
-  return SurfaceScatteringModelProperties{
-      .brdf_matrix_diffuse        = std::move(brdf),
-      .emissivity_vector_diffuse  = std::move(emissivity),
-      .brdf_matrix_specular       = std::nullopt,
-      .emissivity_vector_specular = std::nullopt,
-  };
-}
-
-}  // namespace
-
-LambertianSurfaceScatterer::LambertianSurfaceScatterer(SurfaceSpectralData reflectivity_)
-    : reflectivity(std::move(reflectivity_)) {}
+LambertianSurfaceScatterer::LambertianSurfaceScatterer(String reflectivity_) : reflectivity(std::move(reflectivity_)) {}
 
 SurfaceScatteringModelProperties LambertianSurfaceScatterer::get_surface_scattering_model_properties(
-    const SurfacePoint& /*surf_point*/,
-    Numeric              lat,
-    Numeric              lon,
-    const AscendingGrid& f_grid,
-    const Vector&        za_inc_grid,
-    const Vector&        aa_inc_grid,
-    const Vector&        za_scat_grid,
-    const Vector&        aa_scat_grid) const {
-  return lambertian_properties(reflectivity.at(f_grid, lat, lon),
-                               f_grid.size(),
-                               za_inc_grid.size(),
-                               aa_inc_grid.size(),
-                               za_scat_grid.size(),
-                               aa_scat_grid.size());
+    const SurfacePoint&                  surf_point,
+    const SurfaceSpectralField&          surf_spectral_field,
+    Numeric                              lat,
+    Numeric                              lon,
+    const AscendingGrid&                 f_grid,
+    const Vector&                        za_inc_grid,
+    const Vector&                        aa_inc_grid,
+    const Vector&                        za_scat_grid,
+    const Vector&                        aa_scat_grid,
+    const std::vector<SurfaceParameter>& derivatives) const {
+  // Only the intensity is reflected and emitted, alike in all directions: diag(r, 0, 0, 0) and the total less that
+  const auto properties = [&](const Vector& reflectivities, const Numeric total) {
+    SurfaceScatteringModelProperties out;
+    auto&                            brdf = out.brdf_matrix_diffuse.emplace(
+        f_grid.size(), za_inc_grid.size(), aa_inc_grid.size(), za_scat_grid.size(), aa_scat_grid.size());
+    auto& emissivity = out.emissivity_vector_diffuse.emplace(f_grid.size(), za_scat_grid.size(), aa_scat_grid.size());
+
+    for (Size iv = 0; iv < f_grid.size(); iv++) {
+      Muelmat reflected{0.0}, emitted{0.0};
+      reflected[0, 0] = reflectivities[iv];
+      emitted[0, 0]   = total - reflectivities[iv];
+
+      brdf[iv]       = reflected;
+      emissivity[iv] = emitted;
+    }
+    return out;
+  };
+
+  const ModelParameter parameter(reflectivity, surf_point, surf_spectral_field, f_grid, lat, lon);
+  const auto [r, dr] = limited_reflectivity(parameter.values);
+
+  SurfaceScatteringModelProperties out = properties(r, 1.0);
+  out.derivatives.resize(derivatives.size());
+  for (Size k = 0; k < derivatives.size(); k++) {
+    if (derivatives[k].key == parameter.key) out.derivatives[k] = properties(dr, 0.0);
+  }
+  return out;
 }
 
 std::ostream& operator<<(std::ostream& os, [[maybe_unused]] const LambertianSurfaceScatterer& s) {

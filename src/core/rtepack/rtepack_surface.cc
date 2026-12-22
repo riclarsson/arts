@@ -22,6 +22,26 @@ muelmat fresnel_reflectance_specular(Complex Rv, Complex Rh, const Vector3& k_in
   return fresnel_reflectance_nonspecular(Rv, Rh, k_inc, specular_reflected_direction(k_inc, n_surface), n_surface);
 }
 
+std::pair<muelmat, muelmat> plane_of_incidence_rotation(const polarization_basis& in,
+                                                        const polarization_basis& out,
+                                                        const Vector3&            n_surface) {
+  const Vector3 k_in = cross(in.first, in.second), k_out = cross(out.first, out.second);
+
+  // As N of scattering_plane_rotation: projected back across k_out, the rounding of s only turns the plane of
+  // incidence, which reaches the reflection through its part that depends on the plane alone, vanishing towards
+  // normal incidence; so s gives the plane until k_out and the normal are parallel in double precision
+  Vector3 s             = cross(k_out, n_surface);
+  s                    -= dot(s, k_out) * k_out;
+  const Numeric norm_s  = hypot(s);
+  if (not(norm_s > detail::parallel)) {
+    s = out.second;
+  } else {
+    s /= norm_s;
+  }
+
+  return {basis_rotation(in, {cross(s, k_in), s}), basis_rotation({cross(s, k_out), s}, out)};
+}
+
 muelmat fresnel_reflectance_nonspecular(
     Complex Rv, Complex Rh, const Vector3& k_inc, const Vector3& k_out, const Vector3& n_surface) {
   /* The fields of both waves in their (p, s) frames, s across the plane of
@@ -29,8 +49,7 @@ muelmat fresnel_reflectance_nonspecular(
      E_p' = Rv E_p, E_s' = Rh E_s with the amplitudes of fresnel()
      (Rv -> +1 and Rh -> -1 for a perfect conductor).  Both (p, s, k) are
      right-handed, as the meridional bases (v, h, k) are, so the frames are
-     related by rotations alone.  At normal incidence the plane is undefined
-     and any s across k_inc will do. */
+     related by rotations alone. */
   const Vector3 bisector = k_out - k_inc;
   if (hypot(cross(n_surface, bisector)) > 1e-9 * hypot(bisector) or dot(n_surface, bisector) <= 0.0)
     arts::user_error(R"(The surface normal {} does not bisect -k_inc = {} and k_out = {}.
@@ -41,24 +60,11 @@ A reflection exists only for the facet whose normal is along k_out - k_inc.
                      -1.0 * k_inc,
                      k_out);
 
-  const Vector3            x{1.0, 0.0, 0.0};
-  const polarization_basis in  = meridional_basis(k_inc, x);
-  const polarization_basis out = meridional_basis(k_out, x);
+  const Vector3 x{1.0, 0.0, 0.0};
+  const auto [to_plane, from_plane] =
+      plane_of_incidence_rotation(meridional_basis(k_inc, x), meridional_basis(k_out, x), n_surface);
 
-  // As N of scattering_plane_rotation: projected back across k_inc, the rounding of s only turns the plane of
-  // incidence, which reaches the reflection through its part that depends on the plane alone, vanishing towards
-  // normal incidence; so s gives the plane until k_inc and the normal are parallel in double precision
-  Vector3 s             = cross(k_inc, n_surface);
-  s                    -= dot(s, k_inc) * k_inc;
-  const Numeric norm_s  = hypot(s);
-  if (not(norm_s > detail::parallel)) {
-    s = in.second;
-  } else {
-    s /= norm_s;
-  }
-
-  return basis_rotation({cross(s, k_out), s}, out) * fresnel_reflectance(Rv, Rh) *
-         basis_rotation(in, {cross(s, k_inc), s});
+  return from_plane * fresnel_reflectance(Rv, Rh) * to_plane;
 }
 
 muelmat fresnel_transmittance(Complex Rv, Complex Rh) {

@@ -6,16 +6,15 @@
 #include <surf_spectral_field.h>
 #include <xml_io_stream.h>
 
+#include "surface_parameter.h"
 #include "surface_scattering_properties.h"
 
 namespace surface_scattering {
 
 /** Lambertian surface scattering model.
  *
- * Implements a Lambertian (isotropic) BRDF.  The reflectivity is stored as
- * surface spectral data over frequency, latitude, and longitude.  At runtime it
- * is interpolated onto the simulation's f_grid at the surface position,
- * decoupling the stored spectral resolution from the simulation grid.
+ * Implements a Lambertian (isotropic) BRDF.  The reflectivity is a property of
+ * the spectral surface field or of the surface field, see ModelParameter.
  *
  *   BRDF(I->I) = r(f, lat, lon)
  *   emissivity(I) = 1 - r(f, lat, lon)
@@ -36,12 +35,12 @@ namespace surface_scattering {
  * providing a semantic key for future lookup from SurfacePoint.
  */
 struct LambertianSurfaceScatterer {
-  /// Reflectivity over frequency [Hz], latitude [deg], and longitude [deg].
+  /// Name of the reflectivity in surf_spectral_field or surf_field.
   /// Values are expected in [0, 1]; out-of-range values are clamped.
-  SurfaceSpectralData reflectivity{};
+  String reflectivity{};
 
   LambertianSurfaceScatterer() = default;
-  explicit LambertianSurfaceScatterer(SurfaceSpectralData reflectivity_);
+  explicit LambertianSurfaceScatterer(String reflectivity_);
 
   LambertianSurfaceScatterer(const LambertianSurfaceScatterer&)                = default;
   LambertianSurfaceScatterer(LambertianSurfaceScatterer&&) noexcept            = default;
@@ -49,14 +48,16 @@ struct LambertianSurfaceScatterer {
   LambertianSurfaceScatterer& operator=(LambertianSurfaceScatterer&&) noexcept = default;
 
   [[nodiscard]] SurfaceScatteringModelProperties get_surface_scattering_model_properties(
-      const SurfacePoint&  surf_point,
-      Numeric              lat,
-      Numeric              lon,
-      const AscendingGrid& f_grid,
-      const Vector&        za_inc_grid,
-      const Vector&        aa_inc_grid,
-      const Vector&        za_scat_grid,
-      const Vector&        aa_scat_grid) const;
+      const SurfacePoint&                  surf_point,
+      const SurfaceSpectralField&          surf_spectral_field,
+      Numeric                              lat,
+      Numeric                              lon,
+      const AscendingGrid&                 f_grid,
+      const Vector&                        za_inc_grid,
+      const Vector&                        aa_inc_grid,
+      const Vector&                        za_scat_grid,
+      const Vector&                        aa_scat_grid,
+      const std::vector<SurfaceParameter>& derivatives = {}) const;
 
   friend std::ostream& operator<<(std::ostream& os, const LambertianSurfaceScatterer& s);
 };

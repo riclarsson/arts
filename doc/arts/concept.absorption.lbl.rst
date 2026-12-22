@@ -73,36 +73,57 @@ When Zeeman effect is considered, there are effectively 3 separate kinds of pola
 and from this, the full matrix contribution is
 
 .. math::
-     \mathbf{K}_{z} =\sum_\pm\left(\\
-     \mathrm{Re} K_{\sigma_\pm,z} \left[\begin{array}{llll}
-          1 + \cos^2\theta_m           &  \sin^2\theta_m \cos 2 \eta_m & -\sin^2 \theta_m \sin 2 \eta_m & \mp 2 \cos \theta_m  \\
-          \sin^2\theta_m \cos 2 \eta_m &  1 + \cos^2 \theta_m          &  0                             &     0                \\
-         -\sin^2\theta_m \sin 2 \eta_m &  0                            &  1 + \cos^2 \theta_m           &     0                \\
-         \mp 2 \cos\theta_m            &  0                            &  0                             &     1 + \cos^2 \theta_m
-      \end{array}\right] +
-       \mathrm{Im} K_{\sigma_\pm,z} \left[\begin{array}{llll}
-          0 &  0                           &      0                      &  0                             \\
-          0 &  0                           &  \pm 2 \cos \theta_m        & -\sin^2 \theta_m \sin 2 \eta_m \\
-          0 & \mp 2 \cos \theta_m          &      0                      & -\sin^2 \theta_m \cos 2 \eta_m \\
-          0 & \sin^2\theta_m \sin 2 \eta_m &  \sin^2\theta_m \cos 2 \eta_m &  0
-      \end{array}\right] \right)  +\\
-     \mathrm{Re} K_{\pi,z} \left[\begin{array}{llll}
-         \sin^2\theta_m               &  -\sin^2\theta_m \cos 2 \eta_m &  \sin^2 \theta_m \sin 2 \eta_m &   0 \\
-        -\sin^2\theta_m \cos 2 \eta_m &   \sin^2\theta_m               &  0                             &   0 \\
-         \sin^2\theta_m \sin 2 \eta_m &   0                            &  \sin^2\theta_m                &   0 \\
-         0                            &   0                            &  0                             &  \sin^2\theta_m
-      \end{array}\right] +
-       \mathrm{Im} K_{\pi,z} \left[ \begin{array}{llll}
-          0 &  0                            &      0                         &  0                           \\
-          0 &  0                            &      0                         & \sin^2 \theta_m \sin 2 \eta_m \\
-          0 &  0                            &      0                         & \sin^2 \theta_m \cos 2 \eta_m \\
-          0 & -\sin^2\theta_m \sin 2 \eta_m &  -\sin^2\theta_m \cos 2 \eta_m &  0
-      \end{array}\right],
 
-where the somewhat weird :math:`\pm`-sum is over the sigma components.
-Here the angles :math:`\theta_m` and :math:`\eta_m` are the angles with regards to the magnetic field.
+  \mathbf{K}_{z} = \sum_\pm\left(
+     \mathrm{Re}\,K_{\sigma_\pm,z}\,\mathbf{A}_{\sigma_\pm}
+   + \mathrm{Im}\,K_{\sigma_\pm,z}\,\mathbf{D}_{\sigma_\pm}\right)
+   + \mathrm{Re}\,K_{\pi,z}\,\mathbf{A}_\pi
+   + \mathrm{Im}\,K_{\pi,z}\,\mathbf{D}_\pi,
 
-Given a spherical coordinate observation system with zenith angle :math:`\theta_z` and azimuth angle :math:`\eta_a` and a
+where the :math:`\pm`-sum is over the sigma components.  With
+
+.. math::
+
+  c = \cos\theta_m,\qquad
+  s = \sin^2\theta_m,\qquad
+  q = \sin^2\theta_m\cos2\eta_m,\qquad
+  u = \sin^2\theta_m\sin2\eta_m,
+
+the matrices are
+
+.. math::
+
+  \mathbf{A}_{\sigma_\pm} &= \left[\begin{array}{cccc}
+      1 + c^2 & q       & -u      & \mp 2c  \\
+      q       & 1 + c^2 & 0       & 0       \\
+      -u      & 0       & 1 + c^2 & 0       \\
+      \mp 2c  & 0       & 0       & 1 + c^2
+  \end{array}\right], \quad &
+  \mathbf{D}_{\sigma_\pm} &= \left[\begin{array}{cccc}
+      0 & 0      & 0      & 0  \\
+      0 & 0      & \pm 2c & -u \\
+      0 & \mp 2c & 0      & -q \\
+      0 & u      & q      & 0
+  \end{array}\right], \\
+  \mathbf{A}_{\pi} &= \left[\begin{array}{cccc}
+      s  & -q & u & 0 \\
+      -q & s  & 0 & 0 \\
+      u  & 0  & s & 0 \\
+      0  & 0  & 0 & s
+  \end{array}\right], \quad &
+  \mathbf{D}_{\pi} &= \left[\begin{array}{cccc}
+      0 & 0  & 0  & 0 \\
+      0 & 0  & 0  & u \\
+      0 & 0  & 0  & q \\
+      0 & -u & -q & 0
+  \end{array}\right].
+
+:math:`\theta_m` is the angle between the magnetic field and the propagation
+direction of the radiation.  :math:`-\eta_m` is the angle from :math:`\hat v`
+towards :math:`\hat h` of the magnetic field projected across the ray, in the
+polarization basis of the ray (:ref:`Sec Polarization basis`).
+
+For a propagation direction with zenith angle :math:`\theta_z` and azimuth angle :math:`\eta_a` and a
 local magnetic field with upwards facing strength :math:`B_w`, eastward facing strength :math:`B_u` and northward facing strength :math:`B_v`,
 these angles are given by
 
@@ -110,7 +131,7 @@ these angles are given by
 
   \theta_m = \arccos\left(\frac{B_v \cos\eta_a \sin\theta_z + B_u \sin\eta_a \sin\theta_z + B_w \cos\theta_z}{ \sqrt{B_w^2 + B_u^2 + B_v^2} } \right)
   \\
-  \eta_m = -\mathrm{atan2}\left(B_u \cos \eta_a-B_v \sin\eta_a,\; B_u \cos\theta_z \sin\eta_a + B_v \cos\theta_z\cos\eta_a - B_w\sin\theta_z \right)
+  \eta_m = -\mathrm{atan2}\left(B_u \cos \eta_a-B_v \sin\eta_a,\; B_w\sin\theta_z - B_u \cos\theta_z \sin\eta_a - B_v \cos\theta_z\cos\eta_a \right)
 
 .. _lbl-line-shape:
 
@@ -372,7 +393,7 @@ and the added emissions are given by
 .. math::
 
   K_{NLTE} = \rho \frac{c^2\nu}{8\pi} \left\{r_u\left[
-  1 - \exp\left(\frac{h\nu_0}{kT}\right)\right] - \left(r_l \frac{g_u}{g_l} - r_u\right)
+  \exp\left(\frac{h\nu_0}{kT}\right) - 1\right] - \left(r_l \frac{g_u}{g_l} - r_u\right)
   \right\} \frac{ A_{lu}}{\nu_0^3},
 
 where :math:`r_l` and :math:`r_u` are the ratios of the populations of the lower and upper states, respectively.
@@ -417,7 +438,7 @@ This is seen by putting the above RHS and the expression for :math:`r_u` into th
 .. math::
 
   K_{NLTE} = \rho \frac{c^2\nu}{8\pi} \left\{\frac{g_u\exp\left(-\frac{E_u}{kT}\right)}{Q(T)}\left[
-    1 - \exp\left(\frac{h\nu_0}{kT}\right)\right] - \left[1 - \exp\left(-\frac{h\nu_0}{kT}\right)\right]\frac{g_u\exp\left(-\frac{E_l}{kT}\right)}{Q(T)}
+    \exp\left(\frac{h\nu_0}{kT}\right) - 1\right] - \left[1 - \exp\left(-\frac{h\nu_0}{kT}\right)\right]\frac{g_u\exp\left(-\frac{E_l}{kT}\right)}{Q(T)}
     \right\} \frac{ A_{lu}}{\nu_0^3} = 0.
 
 The ratio between LTE and non-LTE line strength remaining is:

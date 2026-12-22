@@ -2,15 +2,17 @@
 
 Verifies:
 1. Construction and attribute access (n1 default 1.0).
-2. Known values: n1=1, n2=1.333, za_inc=[0, 30] — compare the BRDF specular
-   muelmat against the closed-form Fresnel coefficients recomputed here, and
-   the complementary (I4 - M) emissivity.  Diffuse tensors are None.
+2. Known values: n1=1, n2=1.333, za_scat=[0, 90] — compare the BRDF specular
+   muelmat into each scattering direction against the closed-form Fresnel
+   coefficients recomputed here, and the complementary (I4 - M) emissivity.
+   Diffuse tensors are None.
 3. Grazing incidence (za=90): Rv = Rh = -1 => BRDF = 1, emissivity = 0.
-4. A homogeneous (frequency, latitude, longitude) SpectralGeodeticField3 refractive
-   index equals a constant refractive index at an interior lat/lon.
+4. A homogeneous refractive index over frequency, latitude and longitude in the
+   spectral surface field equals a constant one of the surface field.
 5. Total internal reflection: n1=2, n2=1, za_inc=60 => Rv = Rh = 1.
 6. XML round-trip.
 7. MapOfSurfaceScatteringModel accepts the type.
+8. Zenith angles above 90 degrees give the values of their supplements.
 """
 
 import cmath
@@ -32,9 +34,14 @@ aa_inc  = arts.Vector([0.0])
 za_scat = arts.Vector([0.0, 90.0])
 aa_scat = arts.Vector([0.0])
 surf_pt = arts.SurfacePoint()
+surf_pt.normal = [180.0, 0.0]
 
 # Constant refractive index of the surface
 n2_water = 1.333
+surf_pt["water"] = n2_water
+
+# Properties that depend on frequency
+spectral = arts.SurfaceSpectralField()
 
 
 def geodetic_field(freqs, lats, lons, data):
@@ -86,12 +93,11 @@ def mun_fresnel_reflectance(Rv, Rh):
 # ---------------------------------------------------------------------------
 # Test 1: Construction and attribute access
 # ---------------------------------------------------------------------------
-sc = arts.FresnelSurfaceScatterer(n2_water, 1.0)
+sc = arts.FresnelSurfaceScatterer("water", 1.0)
 assert sc.n1 == 1.0, "n1 mismatch"
-assert sc.refractive_index.data_type == "Numeric"
-assert sc.refractive_index.data == n2_water
+assert sc.refractive_index == "water"
 
-sc_def = arts.FresnelSurfaceScatterer(n2_water)
+sc_def = arts.FresnelSurfaceScatterer("water")
 assert sc_def.n1 == 1.0, "n1 default must be 1.0"
 print("Test 1 passed: construction and attribute access")
 
@@ -99,7 +105,7 @@ print("Test 1 passed: construction and attribute access")
 # Test 2: Known values compared to the closed form
 # ---------------------------------------------------------------------------
 props = sc.get_surface_scattering_model_properties(
-    surf_pt, 30.0, 45.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
+    surf_pt, spectral, 30.0, 45.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
 
 brdf = np.array(props.brdf_matrix_specular)
 emiss = np.array(props.emissivity_vector_specular)
@@ -112,11 +118,11 @@ assert props.emissivity_vector_diffuse is None, "Diffuse emissivity must be None
 
 n1 = 1.0
 for fi in range(len(f_grid)):
-    for zi, za in enumerate(za_inc):
+    for zs, za in enumerate(za_scat):
         Rv, Rh = fresnel_amplitudes(n1, n2_water, za)
         M = mun_fresnel_reflectance(Rv, Rh)
         for ai in range(len(aa_inc)):
-            for zs in range(len(za_scat)):
+            for zi in range(len(za_inc)):
                 for as_ in range(len(aa_scat)):
                     assert np.allclose(brdf[fi, zi, ai, zs, as_], M, atol=1e-12), (
                         f"BRDF mismatch at f[{fi}] za={za}:\n"
@@ -141,9 +147,9 @@ print("Test 2 passed: known values match the closed form")
 # Test 3: Grazing incidence — Rv = Rh = -1 => total reflection, emittance 0
 # ---------------------------------------------------------------------------
 za_graze = arts.Vector([90.0])
-scg = arts.FresnelSurfaceScatterer(n2_water)
+scg = arts.FresnelSurfaceScatterer("water")
 props_g = scg.get_surface_scattering_model_properties(
-    surf_pt, 0.0, 0.0, arts.Vector([2e11]), za_graze, aa_inc,
+    surf_pt, spectral, 0.0, 0.0, arts.Vector([2e11]), za_graze, aa_inc,
     za_graze, aa_scat)
 brdf_g = np.array(props_g.brdf_matrix_specular)
 emiss_g = np.array(props_g.emissivity_vector_specular)
@@ -159,14 +165,14 @@ print("Test 3 passed: grazing incidence gives total reflection")
 # ---------------------------------------------------------------------------
 field3 = geodetic_field([1e10, 1e12], [-90.0, 90.0], [-180.0, 179.0],
                         np.full((2, 2, 2), n2_water))
-scf = arts.FresnelSurfaceScatterer(field3, 1.0)
+spectral["water field"] = field3
+scf = arts.FresnelSurfaceScatterer("water field", 1.0)
 assert scf.n1 == 1.0
-assert scf.refractive_index.data_type == "SpectralGeodeticField3"
 
 props1 = sc.get_surface_scattering_model_properties(
-    surf_pt, 30.0, 45.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
+    surf_pt, spectral, 30.0, 45.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
 props_f = scf.get_surface_scattering_model_properties(
-    surf_pt, 30.0, 45.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
+    surf_pt, spectral, 30.0, 45.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
 
 assert np.allclose(np.array(props1.brdf_matrix_specular),
                    np.array(props_f.brdf_matrix_specular), atol=1e-12), (
@@ -178,11 +184,12 @@ print("Test 4 passed: homogeneous field equals constant refractive index")
 # ---------------------------------------------------------------------------
 # Test 5: Total internal reflection (n1 = 2, n2 = 1, za_inc = 60)
 # ---------------------------------------------------------------------------
-sc_tir = arts.FresnelSurfaceScatterer(1.0, 2.0)
+surf_pt["vacuum"] = 1.0
+sc_tir = arts.FresnelSurfaceScatterer("vacuum", 2.0)
 assert sc_tir.n1 == 2.0
 za60 = arts.Vector([60.0])
 props_t = sc_tir.get_surface_scattering_model_properties(
-    surf_pt, 0.0, 0.0, arts.Vector([2e11]), za60, aa_inc, za60, aa_scat)
+    surf_pt, spectral, 0.0, 0.0, arts.Vector([2e11]), za60, aa_inc, za60, aa_scat)
 brdf_t = np.array(props_t.brdf_matrix_specular)
 emiss_t = np.array(props_t.emissivity_vector_specular)
 # TIR => Rv = Rh = 1 => BRDF = identity muelmat (all-ones on the diagonal),
@@ -205,9 +212,9 @@ try:
     sc_reload = arts.FresnelSurfaceScatterer()
     sc_reload.readxml(fname)
     assert sc_reload.n1 == scf.n1
-    assert sc_reload.refractive_index.data_type == "SpectralGeodeticField3"
+    assert sc_reload.refractive_index == scf.refractive_index
     props_r = sc_reload.get_surface_scattering_model_properties(
-        surf_pt, 30.0, 45.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
+        surf_pt, spectral, 30.0, 45.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
     assert np.allclose(np.array(props_f.brdf_matrix_specular),
                        np.array(props_r.brdf_matrix_specular), atol=1e-12), (
         "XML round-trip: BRDF mismatch")
@@ -223,7 +230,7 @@ mosm.add("fresnel", sc)
 mosm.add("fresnel_field", scf)
 assert "fresnel" in mosm and "fresnel_field" in mosm
 bulk = mosm.get_surface_scattering_model_properties(
-    surf_pt, 30.0, 45.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
+    surf_pt, spectral, 30.0, 45.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
 brdf_bulk = np.array(bulk.brdf_matrix_specular)
 assert not np.all(brdf_bulk == 0.0), "Bulk specular BRDF should be non-zero"
 print("Test 7 passed: MapOfSurfaceScatteringModel accepts the type")
@@ -236,9 +243,9 @@ print("Test 7 passed: MapOfSurfaceScatteringModel accepts the type")
 za_down = arts.Vector([91.0, 127.0, 180.0])
 za_fold = arts.Vector([89.0, 53.0, 0.0])
 props_d8 = sc.get_surface_scattering_model_properties(
-    surf_pt, 0.0, 0.0, f_grid, za_down, aa_inc, za_down, aa_scat)
+    surf_pt, spectral, 0.0, 0.0, f_grid, za_down, aa_inc, za_down, aa_scat)
 props_f8 = sc.get_surface_scattering_model_properties(
-    surf_pt, 0.0, 0.0, f_grid, za_fold, aa_inc, za_fold, aa_scat)
+    surf_pt, spectral, 0.0, 0.0, f_grid, za_fold, aa_inc, za_fold, aa_scat)
 
 brdf_d8 = np.array(props_d8.brdf_matrix_specular)
 brdf_f8 = np.array(props_f8.brdf_matrix_specular)

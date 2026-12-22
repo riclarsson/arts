@@ -801,6 +801,16 @@ For more information, see :doc:`user.subsurf_field`.
   wsv_data["surf_models"] = {
       .desc =
           R"--(A Map of surface scattering models.
+
+The weight of a model is its surface mask, the property of *surf_field* with the same
+name as the model.
+
+The models do not hold the surface parameters that can be retrieved, such as a
+reflectivity.  They hold the names of these properties of *surf_spectral_field*, or of
+*surf_field* for those that do not depend on frequency.  The Jacobian of the methods
+that use the models has the derivatives by these properties.  It also has those by the
+surface masks if the models are averaged.  The change of the surface normal with the
+elevation is not part of the Jacobian.
 )--",
       .type = "MapOfSurfaceScatteringModel",
   };

@@ -26,9 +26,8 @@ sub-surface emission attenuated by the surface's own transparency:
 
 All quantities are fully polarimetric: :math:`\mathbf{I}` are Stokes vectors,
 while the BRDF and the emissivity :math:`\boldsymbol{\varepsilon}` are 4×4
-Mueller tensors.  All angles are measured with respect to the *actual* local
-surface normal supplied by the surface field, so tilted surfaces are handled
-exactly, not approximated as flat.
+Mueller tensors.  Angles of incidence are measured from the *actual* local
+surface normal supplied by the surface field.
 
 The sum over :math:`\Omega_\text{in}` is a discretised integral over the
 incoming hemisphere; how it is sampled is a design choice of the framework and
@@ -39,9 +38,25 @@ Model families and Kirchhoff consistency
 
 A surface scattering model provides a BRDF and, complementarily, an emissivity.
 Every built-in model ships the *complementary* emissivity built in, so
-Kirchhoff's law :math:`\mathbf{BRDF} + \boldsymbol{\varepsilon} = \mathbf{I}_4`
-is enforced at the model level, not by the radiative transfer machinery.  The
-three families are:
+Kirchhoff's law is enforced at the model level, not by the radiative transfer
+machinery: unpolarized radiation :math:`\mathbf{e}_I = [1,0,0,0]^\top` that is the
+same from all directions leaves the surface unchanged,
+
+.. math::
+
+  \left(\mathbf{BRDF} + \boldsymbol{\varepsilon}\right)\mathbf{e}_I = \mathbf{e}_I .
+
+The specular models have :math:`\mathbf{BRDF} + \boldsymbol{\varepsilon} =
+\mathbf{I}_4`.
+
+The matrices of the specular models below are those in the plane of incidence,
+which holds the ray and the surface normal.  Where the ground slopes across the
+ray, this plane is not vertical, and the matrices are turned to the polarization
+bases of the incoming and the outgoing ray as described in
+:ref:`Sec Polarization reflection`.  The emissivity is the complement of the
+turned matrix, so such ground also emits :math:`U`.
+
+The models are:
 
 Lambertian (diffuse)
   Isotropic scattering with spectrally varying reflectivity :math:`r(\nu)`:
@@ -52,8 +67,8 @@ Lambertian (diffuse)
     \qquad
     \boldsymbol{\varepsilon}_\text{diffuse} = \mathrm{diag}(1-r, 0, 0, 0)
 
-  Only the intensity channel is scattered or emitted; the polarisation
-  channels are untouched.
+  Only the intensity is scattered and emitted: the surface depolarizes what it
+  reflects.
 
 Fresnel (specular)
   Specular reflection from a medium of real refractive index :math:`n_2(\nu)`
@@ -70,14 +85,34 @@ Fresnel (specular)
   as in :meth:`~pyarts3.workspace.Workspace.spectral_surf_reflFlatRealFresnel`).
 
 Flat scalar (specular)
-  Angle-independent scalar reflectance :math:`R(\nu) \in [0, 1]` applied
-  identically to all Mueller channels:
+  Angle-independent power reflectance :math:`R(\nu) \in [0, 1]`, the same for
+  vertical and horizontal polarization:
 
   .. math::
 
-    \mathbf{BRDF}_\text{specular} = \mathbf{M}\{R\},
+    \mathbf{BRDF}_\text{specular} = R\,\mathrm{diag}(1, 1, -1, -1),
     \qquad
-    \boldsymbol{\varepsilon}_\text{specular} = \mathbf{M}\{1 - R\}
+    \boldsymbol{\varepsilon}_\text{specular} = \mathbf{I}_4 - \mathbf{BRDF}_\text{specular}
+
+  This is an isotropic mirror, see
+  :ref:`Sec Polarization reflectance without phase` (the same matrix as in
+  :meth:`~pyarts3.workspace.Workspace.spectral_surf_reflFlatScalar`).
+
+Empirical (specular)
+  TESSEM for the ocean and TELSEM for land give the emissivities :math:`e_v` and
+  :math:`e_h` at the incidence angle.  The surface is a mirror of the power
+  reflectances :math:`1-e_v` and :math:`1-e_h`, with the matrix of
+  :ref:`Sec Polarization reflectance without phase`:
+
+  .. math::
+
+    \mathbf{BRDF}_\text{specular} = \mathbf{M}(1-e_v, 1-e_h),
+    \qquad
+    \boldsymbol{\varepsilon}_\text{specular} = \mathbf{I}_4 - \mathbf{BRDF}_\text{specular}
+
+  These are the matrices of
+  :meth:`~pyarts3.workspace.Workspace.spectral_surf_reflTessem` and
+  :meth:`~pyarts3.workspace.Workspace.spectral_surf_reflTelsem`.
 
 Each model fills only the tensor pair of its own family — a diffuse model
 leaves the specular pair empty and vice versa — so a Lambertian and a specular
@@ -173,26 +208,46 @@ to machine precision, whenever no traced direction already contains a sun.
 Jacobian propagation
 ********************
 
-The Jacobian :math:`\partial \mathbf{I}_\text{out} / \partial \mathbf{x}`
-propagates through exactly two routes, with the surface tensors acting as
-constant coefficients:
+The Jacobian of the outgoing radiance has a part from the incoming radiance and
+the surface emission, and a part from the surface itself:
 
 .. math::
 
-  \frac{\partial \mathbf{I}_\text{out}}{\partial \mathbf{x}}
-    = \sum_{\Omega_\text{in}} \mathbf{BRDF}\,
-        \frac{\partial \mathbf{I}_\text{in}}{\partial \mathbf{x}}
+  \frac{\partial \mathbf{I}_\text{out}}{\partial x}
+    = \sum_{\Omega_\text{in}} \left( \mathbf{BRDF}\,
+        \frac{\partial \mathbf{I}_\text{in}}{\partial x}
+      + \frac{\partial \mathbf{BRDF}}{\partial x}\, \mathbf{I}_\text{in} \right)
     + \boldsymbol{\varepsilon}\,
-      \frac{\partial \mathbf{I}_\text{surface}}{\partial \mathbf{x}}
+      \frac{\partial \mathbf{I}_\text{surface}}{\partial x}
+    + \frac{\partial \boldsymbol{\varepsilon}}{\partial x}\,
+      \mathbf{I}_\text{surface}
 
-The first term comes from the agenda computing the incoming radiance (the
-atmospheric state, and anything else along the incoming paths); the second
-from the agenda computing the surface emission (surface temperature,
-sub-surface scattering properties).
+The agenda of the incoming radiance gives
+:math:`\partial \mathbf{I}_\text{in} / \partial x`, for the atmospheric state and
+anything else along the incoming paths.  The agenda of the surface emission gives
+:math:`\partial \mathbf{I}_\text{surface} / \partial x`, for the surface
+temperature and the properties of the subsurface.
+
+The surface models give the derivatives of their tensors by the surface
+properties that they read, such as a reflectivity, a refractive index, or the
+wind speed.  The two derivatives of one model are not independent: a surface that
+reflects more emits less.  A property can therefore be retrieved only where the
+incoming radiance differs from the surface emission.
+
+With averaged models, the weight of model :math:`i` is
+:math:`w_i = m_i / \sum_k m_k` for the masks :math:`m`, and the tensors change
+with the masks as
+
+.. math::
+
+  \frac{\partial}{\partial m_j} \sum_i w_i \mathbf{BRDF}_i
+    = \frac{1}{\sum_k m_k} \left( \mathbf{BRDF}_j
+      - \sum_i w_i \mathbf{BRDF}_i \right)
+
+and the same for the emissivity.  If the model with the largest mask is used
+alone, small changes of the masks change nothing and the derivatives are zero.
 
 .. note::
 
-   There is **no Jacobian with respect to the scattering model itself**:
-   reflectivities, refractive indices, and the surface mask weights are not
-   differentiable parameters.  In retrievals they act as fixed prior
-   information.
+   The normal of the surface follows from its elevation.  The change of the
+   reflection with the normal is not part of the Jacobian.

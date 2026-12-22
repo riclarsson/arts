@@ -514,7 +514,7 @@ The implementation solves the ordinary, generally non-symmetric problem
       =\boldsymbol G^{am\ell}\operatorname{diag}(\boldsymbol K^{am\ell})
 
 as a full :math:`D\times D` eigensystem.  There are two such eigensystems for
-each :math:`(m,r)`, one for each combined system; there is not one
+each :math:`(m,\ell)`, one for each combined system; there is not one
 :math:`2D\times2D` system.  The matrix is real, but general Mueller coupling
 makes it non-symmetric, so its eigenpairs are real or complex conjugate pairs.
 It is diagonalized in real arithmetic, which gives real roots exactly zero

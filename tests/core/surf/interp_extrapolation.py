@@ -1,8 +1,8 @@
 """Tests for the per-dimension extrapolation modes of SurfaceSpectralData.
 
-The models evaluate their SurfaceSpectralData (reflectivity or refractive
-index over frequency, latitude, and longitude) on the simulation f_grid at the
-surface position.  Outside the stored grids, the extrapolation mode of each
+The models evaluate their property of the spectral surface field (reflectivity
+or refractive index over frequency, latitude, and longitude) on the simulation
+f_grid at the surface position.  Outside the stored grids, the extrapolation mode of each
 dimension and side (frq_low/frq_upp, lat_low/lat_upp, lon_low/lon_upp)
 decides what happens.  Verifies for the frequency dimension:
 
@@ -35,6 +35,7 @@ f_query = arts.Vector([1e9, 5e11, 2e12])
 za = arts.Vector([0.0])
 aa = arts.Vector([0.0])
 surf_pt = arts.SurfacePoint()
+surf_pt.normal = [180.0, 0.0]
 
 # Error message of a query outside the grid in None mode
 NONE_ERROR = "which does not extrapolate there"
@@ -62,25 +63,31 @@ def set_frequency_extrapolation(data, mode):
     data.frq_upp = mode
 
 
-def lambertian_brdf_i(sc, f_grid):
+def properties(model, data, f_grid):
+    """The properties of the model that reads the data from the spectral surface field."""
+    field = arts.SurfaceSpectralField()
+    field["data"] = data
+    return model("data").get_surface_scattering_model_properties(
+        surf_pt, field, 0.0, 0.0, f_grid, za, aa, za, aa)
+
+
+def lambertian_brdf_i(refl, f_grid):
     """Diffuse BRDF Stokes-I diagonal of a Lambertian model over f_grid."""
-    props = sc.get_surface_scattering_model_properties(
-        surf_pt, 0.0, 0.0, f_grid, za, aa, za, aa)
+    props = properties(arts.LambertianSurfaceScatterer, refl, f_grid)
     return np.array(props.brdf_matrix_diffuse)[:, 0, 0, 0, 0, 0, 0]
 
 
-def make_spectrum_lambertian(mode):
-    sc = arts.LambertianSurfaceScatterer(spectrum([r_lo, r_hi]))
-    set_frequency_extrapolation(sc.reflectivity, mode)
-    return sc
+def make_spectrum(mode):
+    refl = spectrum([r_lo, r_hi])
+    set_frequency_extrapolation(refl, mode)
+    return refl
 
 
 # ============================================================================
 # Test 1: Linear -- unlimited linear extrapolation
 # ============================================================================
 def test_linear():
-    sc = make_spectrum_lambertian(IE.Linear)
-    got = lambertian_brdf_i(sc, f_query)
+    got = lambertian_brdf_i(make_spectrum(IE.Linear), f_query)
     expected = np.array([ramp(f) for f in f_query])
     assert np.allclose(got, expected, rtol=1e-12, atol=0.0), \
         f"Linear extrapolation mismatch:\n got      {got}\n expected {expected}"
@@ -91,10 +98,10 @@ def test_linear():
 # Test 2: Nearest -- edge-value clamping
 # ============================================================================
 def test_nearest():
-    sc = make_spectrum_lambertian(IE.Nearest)
-    assert sc.reflectivity.frq_low == IE.Nearest, "frq_low must read back Nearest"
-    assert sc.reflectivity.frq_upp == IE.Nearest, "frq_upp must read back Nearest"
-    got = lambertian_brdf_i(sc, f_query)
+    refl = make_spectrum(IE.Nearest)
+    assert refl.frq_low == IE.Nearest, "frq_low must read back Nearest"
+    assert refl.frq_upp == IE.Nearest, "frq_upp must read back Nearest"
+    got = lambertian_brdf_i(refl, f_query)
     expected = np.array([r_stored for r_stored in (r_lo, ramp(5e11), r_hi)])
     assert np.allclose(got, expected, rtol=1e-12, atol=0.0), \
         f"Nearest clamping mismatch:\n got      {got}\n expected {expected}"
@@ -105,8 +112,7 @@ def test_nearest():
 # Test 3: Zero -- 0 outside the stored grid
 # ============================================================================
 def test_zero():
-    sc = make_spectrum_lambertian(IE.Zero)
-    got = lambertian_brdf_i(sc, f_query)
+    got = lambertian_brdf_i(make_spectrum(IE.Zero), f_query)
     expected = np.array([0.0, ramp(5e11), 0.0])
     assert np.allclose(got, expected, rtol=1e-12, atol=0.0), \
         f"Zero extrapolation mismatch:\n got      {got}\n expected {expected}"
@@ -119,25 +125,24 @@ def test_zero():
 def test_none():
     # Default: None for the multi-point frequency grid, Nearest for the
     # single-point latitude and longitude grids
-    sc_default = arts.LambertianSurfaceScatterer(spectrum([r_lo, r_hi]))
-    refl = sc_default.reflectivity
+    refl = spectrum([r_lo, r_hi])
     assert refl.frq_low == IE.None_ and refl.frq_upp == IE.None_, \
         "None must be the default for a multi-point frequency grid"
     for side in (refl.lat_low, refl.lat_upp, refl.lon_low, refl.lon_upp):
         assert side == IE.Nearest, \
             "Nearest must be the default for single-point spatial grids"
 
-    for sc in (sc_default, make_spectrum_lambertian(IE.None_)):
+    for data in (refl, make_spectrum(IE.None_)):
         try:
-            lambertian_brdf_i(sc, f_query)
+            lambertian_brdf_i(data, f_query)
         except RuntimeError as e:
             assert NONE_ERROR in str(e), f"Unexpected error message: {e}"
         else:
             raise AssertionError("None mode must raise for frequencies outside the grid")
 
-        # Inside the grid the same model works fine
+        # Inside the grid the same data works fine
         inside = arts.Vector([1e10, 5e11, 1e12])
-        got = lambertian_brdf_i(sc, inside)
+        got = lambertian_brdf_i(data, inside)
         expected = np.array([ramp(f) for f in inside])
         assert np.allclose(got, expected, rtol=1e-12, atol=0.0), \
             f"None mode inside grid mismatch:\n got      {got}\n expected {expected}"
@@ -159,16 +164,16 @@ def test_field_variants():
     expected_zero = np.array([0.0, ramp(5e11), 0.0])
 
     for mode, expected in [(IE.Nearest, expected_nearest), (IE.Zero, expected_zero)]:
-        sc = arts.LambertianSurfaceScatterer(field3)
-        set_frequency_extrapolation(sc.reflectivity, mode)
-        got = lambertian_brdf_i(sc, f_query)
+        refl = arts.SurfaceSpectralData(field3)
+        set_frequency_extrapolation(refl, mode)
+        got = lambertian_brdf_i(refl, f_query)
         assert np.allclose(got, expected, rtol=1e-12, atol=0.0), \
             f"Field {mode} mismatch:\n got      {got}\n expected {expected}"
 
-    sc = arts.LambertianSurfaceScatterer(field3)
-    set_frequency_extrapolation(sc.reflectivity, IE.None_)
+    refl = arts.SurfaceSpectralData(field3)
+    set_frequency_extrapolation(refl, IE.None_)
     try:
-        lambertian_brdf_i(sc, f_query)
+        lambertian_brdf_i(refl, f_query)
     except RuntimeError as e:
         assert NONE_ERROR in str(e), f"Unexpected error message: {e}"
     else:
@@ -183,30 +188,25 @@ def test_field_variants():
 def test_fresnel_modes():
     n_lo, n_hi = 1.5, 2.5
 
-    def specular_i(sc, f_grid):
-        props = sc.get_surface_scattering_model_properties(
-            surf_pt, 0.0, 0.0, f_grid, za, aa, za, aa)
+    def specular_i(index, f_grid):
+        props = properties(arts.FresnelSurfaceScatterer, index, f_grid)
         return np.array(props.brdf_matrix_specular)[:, 0, 0, 0, 0, 0, 0]
 
     def fresnel(mode):
-        sc = arts.FresnelSurfaceScatterer(spectrum([n_lo, n_hi]))
-        set_frequency_extrapolation(sc.refractive_index, mode)
-        return sc
+        index = spectrum([n_lo, n_hi])
+        set_frequency_extrapolation(index, mode)
+        return index
 
     # Nearest at out-of-grid frequencies must equal Linear evaluated at the
     # clamped (edge) frequencies -- no Fresnel formula needed, just geometry
-    sc_nearest = fresnel(IE.Nearest)
-    got = specular_i(sc_nearest, f_query)
-
-    sc_linear = fresnel(IE.Linear)
-    expected = specular_i(sc_linear, arts.Vector([f_stored[0], 5e11, f_stored[1]]))
+    got = specular_i(fresnel(IE.Nearest), f_query)
+    expected = specular_i(fresnel(IE.Linear), arts.Vector([f_stored[0], 5e11, f_stored[1]]))
 
     assert np.allclose(got, expected, rtol=1e-12, atol=0.0), \
         f"Fresnel Nearest != edge evaluation:\n got      {got}\n expected {expected}"
 
-    sc_none = fresnel(IE.None_)
     try:
-        specular_i(sc_none, f_query)
+        specular_i(fresnel(IE.None_), f_query)
     except RuntimeError as e:
         assert NONE_ERROR in str(e), f"Unexpected error message: {e}"
     else:
@@ -214,9 +214,8 @@ def test_fresnel_modes():
 
     # Zero mode gives n2 = 0 outside the grid -- a user error, the refractive
     # index must stay positive
-    sc_zero = fresnel(IE.Zero)
     try:
-        specular_i(sc_zero, f_query)
+        specular_i(fresnel(IE.Zero), f_query)
     except RuntimeError:
         pass
     else:
@@ -229,10 +228,7 @@ def test_fresnel_modes():
 # Test 7: FlatScalar -- Zero reflectivity outside the stored grid
 # ============================================================================
 def test_flat_scalar_zero():
-    sc = arts.FlatScalarSurfaceScatterer(spectrum([r_lo, r_hi]))
-    set_frequency_extrapolation(sc.reflectivity, IE.Zero)
-    props = sc.get_surface_scattering_model_properties(
-        surf_pt, 0.0, 0.0, f_query, za, aa, za, aa)
+    props = properties(arts.FlatScalarSurfaceScatterer, make_spectrum(IE.Zero), f_query)
     got = np.array(props.brdf_matrix_specular)[:, 0, 0, 0, 0, 0, 0]
     expected = np.array([0.0, ramp(5e11), 0.0])
     assert np.allclose(got, expected, rtol=1e-12, atol=0.0), \
@@ -244,23 +240,23 @@ def test_flat_scalar_zero():
 # Test 8: The lower and upper sides are independent
 # ============================================================================
 def test_independent_sides():
-    sc = arts.LambertianSurfaceScatterer(spectrum([r_lo, r_hi]))
-    sc.reflectivity.frq_low = IE.Zero
-    sc.reflectivity.frq_upp = IE.Nearest
-    got = lambertian_brdf_i(sc, f_query)
+    refl = spectrum([r_lo, r_hi])
+    refl.frq_low = IE.Zero
+    refl.frq_upp = IE.Nearest
+    got = lambertian_brdf_i(refl, f_query)
     expected = np.array([0.0, ramp(5e11), r_hi])
     assert np.allclose(got, expected, rtol=1e-12, atol=0.0), \
         f"Zero below / Nearest above mismatch:\n got      {got}\n expected {expected}"
 
-    sc.reflectivity.frq_low = IE.Linear
-    sc.reflectivity.frq_upp = IE.None_
+    refl.frq_low = IE.Linear
+    refl.frq_upp = IE.None_
     below = arts.Vector([1e9, 5e11])
-    got = lambertian_brdf_i(sc, below)
+    got = lambertian_brdf_i(refl, below)
     expected = np.array([ramp(f) for f in below])
     assert np.allclose(got, expected, rtol=1e-12, atol=0.0), \
         f"Linear below mismatch:\n got      {got}\n expected {expected}"
     try:
-        lambertian_brdf_i(sc, f_query)
+        lambertian_brdf_i(refl, f_query)
     except RuntimeError as e:
         assert NONE_ERROR in str(e), f"Unexpected error message: {e}"
     else:

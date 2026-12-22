@@ -10,6 +10,7 @@ plumbing; tests 5-6 add a Fresnel model to pin the mirror-direction physics:
 4. Unusable sun position (latitude outside [-90, 90]) -> user error
 5. Fresnel closed form at the mirrored incoming direction (angle + Mueller)
 6. exclude_suns gate hits exactly at the mirrored azimuth
+7. A slope in surroundings of its own temperature looks black
 """
 
 import numpy as np
@@ -64,10 +65,11 @@ def setup_workspace_base(freq_grid):
     return ws
 
 
-def create_surface_models(reflectivity):
+def create_surface_models(ws, reflectivity):
     """Create MapOfSurfaceScatteringModel with a constant-reflectivity
     LambertianSurfaceScatterer."""
-    scatterer = arts.LambertianSurfaceScatterer(reflectivity)
+    ws.surf_field["lambertian reflectivity"] = reflectivity
+    scatterer = arts.LambertianSurfaceScatterer("lambertian reflectivity")
 
     surface_models = arts.MapOfSurfaceScatteringModel()
     surface_models.add("lambertian", scatterer)
@@ -89,7 +91,7 @@ def test_spectral_rad_surface_scattering_specular_basic():
     ws = setup_workspace_base(freq_grid)
 
     add_surface_mask(ws, "lambertian")
-    ws.surf_models = create_surface_models(reflectivity=0.5)
+    ws.surf_models = create_surface_models(ws, reflectivity=0.5)
 
     ws.spectral_radSurfaceScatteringInit()
     ws.spectral_radSurfaceScatteringSpecular()
@@ -116,7 +118,7 @@ def test_spectral_rad_surface_scattering_specular_zero_with_diffuse_model():
     ws = setup_workspace_base(freq_grid)
 
     add_surface_mask(ws, "lambertian")
-    ws.surf_models = create_surface_models(reflectivity=0.5)
+    ws.surf_models = create_surface_models(ws, reflectivity=0.5)
 
     ws.spectral_radSurfaceScatteringInit()
     ws.spectral_radSurfaceScatteringSpecular()
@@ -143,7 +145,7 @@ def test_spectral_rad_surface_scattering_specular_jacobian():
     x_size = ws.jac_targets.x_size()
 
     add_surface_mask(ws, "lambertian")
-    ws.surf_models = create_surface_models(reflectivity=0.5)
+    ws.surf_models = create_surface_models(ws, reflectivity=0.5)
 
     ws.spectral_radSurfaceScatteringInit()
     ws.spectral_radSurfaceScatteringSpecular()
@@ -173,7 +175,7 @@ def test_spectral_rad_surface_scattering_specular_unusable_sun():
     freq_grid = [10e9, 100e9, 183e9]
     ws = setup_workspace_base(freq_grid)
     add_surface_mask(ws, "lambertian")
-    ws.surf_models = create_surface_models(reflectivity=0.5)
+    ws.surf_models = create_surface_models(ws, reflectivity=0.5)
 
     unusable_suns = [make_sun(100.0, 0.0),
                      make_sun(0.0, 400.0),
@@ -215,11 +217,12 @@ def fresnel_R(theta_deg, n1, n2):
     return 0.5 * (rv + rh), 0.5 * (rv - rh)
 
 
-def create_fresnel_models(n2):
+def create_fresnel_models(ws, n2):
     """MapOfSurfaceScatteringModel with a FresnelSurfaceScatterer of constant
     refractive index n2 (n1 = 1)."""
+    ws.surf_field["refractive index"] = n2
     surface_models = arts.MapOfSurfaceScatteringModel()
-    surface_models.add("fresnel", arts.FresnelSurfaceScatterer(n2))
+    surface_models.add("fresnel", arts.FresnelSurfaceScatterer("refractive index"))
     return surface_models
 
 
@@ -247,7 +250,7 @@ def test_spectral_rad_surface_scattering_specular_fresnel_mirror():
         ws.spectral_rad_jacEmpty()
 
     ws.surf_field[arts.SurfacePropertyTag("fresnel")] = 1.0
-    ws.surf_models = create_fresnel_models(n2)
+    ws.surf_models = create_fresnel_models(ws, n2)
 
     ws.spectral_radSurfaceScatteringInit()
     ws.spectral_radSurfaceScatteringSpecular()
@@ -269,7 +272,8 @@ def test_spectral_rad_surface_scattering_specular_fresnel_mirror():
           0.0, 0.0] for f in freq_grid]
     )
 
-    assert np.allclose(rad, expected, rtol=1e-7, atol=0.0), \
+    intensity = expected[:, :1]
+    assert np.allclose(rad / intensity, expected / intensity, rtol=1e-7, atol=1e-14), \
         f"Fresnel mirror-direction closed form violated:\n got      {rad}\n expected {expected}"
 
     print("Test 5 passed: Fresnel specular channel matches mirror-direction closed form")
@@ -298,7 +302,7 @@ def test_spectral_rad_surface_scattering_specular_mirror_azimuth():
             ws.spectral_rad_jacEmpty()
 
         ws.surf_field[arts.SurfacePropertyTag("fresnel")] = 1.0
-        ws.surf_models = create_fresnel_models(2.0)
+        ws.surf_models = create_fresnel_models(ws, 2.0)
         ws.suns = [sun]
 
         ws.spectral_radSurfaceScatteringInit()
@@ -321,6 +325,44 @@ def test_spectral_rad_surface_scattering_specular_mirror_azimuth():
 
 
 # ============================================================================
+# Test 7: Tilted ground in thermal equilibrium
+# ============================================================================
+def test_spectral_rad_surface_scattering_specular_tilted_equilibrium():
+    """A surface in surroundings of its own temperature looks black, whatever its slope.
+
+    What it reflects and what it emits then add to unpolarized blackbody radiation.
+    """
+    freq_grid = [10e9, 100e9, 183e9]
+
+    for north, east in ((0.0, 0.0), (10.0, 0.0), (30.0, 0.0), (0.0, 20.0), (-10.0, 15.0)):
+        ws = setup_workspace_base(freq_grid)
+        ws.ray_point.los = [30.0, 0.0]
+        ws.surf_field["h"] = lambda lat, lon: 111320.0 * (
+            lat * np.tan(np.deg2rad(north)) + lon * np.tan(np.deg2rad(east)))
+
+        @pyarts.workspace.arts_agenda(ws=ws, fix=True)
+        def spectral_rad_incoming_agenda(ws):
+            ws.spectral_radUniformCosmicBackground()
+            ws.spectral_rad_jacEmpty()
+
+        ws.spectral_radUniformCosmicBackground()
+        background = np.array(ws.spectral_rad)
+
+        ws.surf_field["t"] = 2.725  # that of the background
+        ws.surf_field[arts.SurfacePropertyTag("fresnel")] = 1.0
+        ws.surf_models = create_fresnel_models(ws, 2.0)
+        ws.spectral_radSurfaceScatteringInit()
+        ws.spectral_radSurfaceScatteringSpecular()
+
+        rad = np.array(ws.spectral_rad)
+        assert np.all(background[:, 0] > 0.0)
+        assert np.allclose(rad, background, rtol=0.0, atol=1e-10 * background[:, 0].min()), \
+            f"Slopes of {north} and {east} degrees are not black:\n got      {rad}\n expected {background}"
+
+    print("Test 7 passed: slopes look black in thermal equilibrium")
+
+
+# ============================================================================
 # Main
 # ============================================================================
 if __name__ == "__main__":
@@ -330,4 +372,5 @@ if __name__ == "__main__":
     test_spectral_rad_surface_scattering_specular_unusable_sun()
     test_spectral_rad_surface_scattering_specular_fresnel_mirror()
     test_spectral_rad_surface_scattering_specular_mirror_azimuth()
+    test_spectral_rad_surface_scattering_specular_tilted_equilibrium()
     print("\nAll tests passed!")

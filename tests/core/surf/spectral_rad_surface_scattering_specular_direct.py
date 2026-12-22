@@ -15,9 +15,11 @@ Verifies:
    R = ((n1 - n2)/(n1 + n2))^2
 10. Jacobian shape with jac_targetsAddSurface(target="t")
 11. Unusable sun position (latitude outside [-90, 90]) -> user error
+12. The polarization of a glint is that of the ray, wherever on the solar disc
+   the ray comes from
 
 The ray_point.los uses the *upward* propagation convention: a nadir path
-stores los = [0, 180] at the surface point, so specular_losNormal gives the
+stores los = [0, 180] at the surface point, so its mirror image is the
 looking direction [0, 0] straight up for a flat surface.
 """
 
@@ -102,10 +104,11 @@ def setup_workspace_base(freq_grid, suns=None):
     return ws
 
 
-def create_surface_models(reflectivity):
+def create_surface_models(ws, reflectivity):
     """Create MapOfSurfaceScatteringModel with a constant-reflectivity
     FlatScalarSurfaceScatterer."""
-    scatterer = arts.FlatScalarSurfaceScatterer(reflectivity)
+    ws.surf_field["mirror reflectivity"] = reflectivity
+    scatterer = arts.FlatScalarSurfaceScatterer("mirror reflectivity")
 
     surface_models = arts.MapOfSurfaceScatteringModel()
     surface_models.add("flat_scalar", scatterer)
@@ -113,10 +116,11 @@ def create_surface_models(reflectivity):
     return surface_models
 
 
-def create_lambertian_models(reflectivity):
+def create_lambertian_models(ws, reflectivity):
     """Create MapOfSurfaceScatteringModel with a constant-reflectivity
     LambertianSurfaceScatterer."""
-    scatterer = arts.LambertianSurfaceScatterer(reflectivity)
+    ws.surf_field["lambertian reflectivity"] = reflectivity
+    scatterer = arts.LambertianSurfaceScatterer("lambertian reflectivity")
 
     surface_models = arts.MapOfSurfaceScatteringModel()
     surface_models.add("lambertian", scatterer)
@@ -124,10 +128,11 @@ def create_lambertian_models(reflectivity):
     return surface_models
 
 
-def create_fresnel_models(n2):
+def create_fresnel_models(ws, n2):
     """Create MapOfSurfaceScatteringModel with a FresnelSurfaceScatterer of
     constant refractive index n2 (n1 = 1)."""
-    scatterer = arts.FresnelSurfaceScatterer(n2)
+    ws.surf_field["refractive index"] = n2
+    scatterer = arts.FresnelSurfaceScatterer("refractive index")
 
     surface_models = arts.MapOfSurfaceScatteringModel()
     surface_models.add("fresnel", scatterer)
@@ -172,7 +177,7 @@ def run_specular_direct(freq_grid, reflectivity, suns=None, tag_key="flat_scalar
     if tilt_deg is not None:
         set_tilted_surface(ws, tilt_deg)
     add_surface_mask(ws, tag_key)
-    ws.surf_models = create_surface_models(reflectivity=reflectivity)
+    ws.surf_models = create_surface_models(ws, reflectivity=reflectivity)
     ws.spectral_radSurfaceScatteringInit()
     ws.spectral_radSurfaceScatteringSpecularDirect()
     return rad_array(ws, len(freq_grid))
@@ -215,7 +220,7 @@ def test_specular_direct_zero_with_diffuse_model():
     ws = setup_workspace_base(freq_grid)
 
     add_surface_mask(ws, "lambertian")
-    ws.surf_models = create_lambertian_models(reflectivity=0.5)
+    ws.surf_models = create_lambertian_models(ws, reflectivity=0.5)
 
     ws.spectral_radSurfaceScatteringInit()
     ws.spectral_radSurfaceScatteringSpecularDirect()
@@ -384,7 +389,7 @@ def test_specular_direct_fresnel():
 
     ws = setup_workspace_base(freq_grid)
     add_surface_mask(ws, "fresnel")
-    ws.surf_models = create_fresnel_models(n2)
+    ws.surf_models = create_fresnel_models(ws, n2)
 
     ws.spectral_radSurfaceScatteringInit()
     ws.spectral_radSurfaceScatteringSpecularDirect()
@@ -415,7 +420,7 @@ def test_specular_direct_jacobian():
     x_size = ws.jac_targets.x_size()
 
     add_surface_mask(ws, "flat_scalar")
-    ws.surf_models = create_surface_models(reflectivity=0.5)
+    ws.surf_models = create_surface_models(ws, reflectivity=0.5)
 
     ws.spectral_radSurfaceScatteringInit()
     ws.spectral_radSurfaceScatteringSpecularDirect()
@@ -464,6 +469,37 @@ def test_specular_direct_unusable_sun():
 
 
 # ============================================================================
+# Test 12: Polarization of an off-centre glint
+# ============================================================================
+def test_specular_direct_off_centre_glint():
+    """The ray sees a point of the solar disc, not necessarily its centre.
+
+    The incoming radiation is the same in all directions here, so the reflected
+    radiation must not depend on which point it is.  The ray goes straight up from
+    a slope, where a small change of direction is a large change of azimuth.
+    """
+    freq_grid = [10e9, 100e9, 183e9]
+
+    def run(lat, lon):
+        ws = setup_workspace_base(freq_grid, suns=[make_sun(lat, lon)])
+        set_tilted_surface(ws, 30.0)
+        add_surface_mask(ws, "fresnel")
+        ws.surf_models = create_fresnel_models(ws, 2.0)
+        ws.spectral_radSurfaceScatteringInit()
+        ws.spectral_radSurfaceScatteringSpecularDirect(include_emission=0)
+        return stokes_array(ws, len(freq_grid))
+
+    centre = run(-60.0, 0.0)
+    assert np.all(np.abs(centre[:, 1]) > 0.1 * centre[:, 0]), "The glint must be polarized"
+    for lat, lon in ((-59.9, 0.0), (-60.1, 0.0), (-60.0, 0.2), (-60.0, -0.2)):
+        off_centre = run(lat, lon)
+        assert np.allclose(off_centre, centre, rtol=0.0, atol=1e-12 * centre[:, 0].min()), \
+            f"The glint depends on the sun position ({lat}, {lon}):\n got      {off_centre}\n expected {centre}"
+
+    print("Test 12 passed: the polarization of a glint is that of the ray")
+
+
+# ============================================================================
 # Main
 # ============================================================================
 if __name__ == "__main__":
@@ -478,4 +514,5 @@ if __name__ == "__main__":
     test_specular_direct_fresnel()
     test_specular_direct_jacobian()
     test_specular_direct_unusable_sun()
+    test_specular_direct_off_centre_glint()
     print("\nAll tests passed!")

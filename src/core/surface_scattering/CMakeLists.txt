@@ -2,6 +2,9 @@ add_library(surface_scattering STATIC
     lambertian.cc
     flat_scalar.cc
     fresnel.cc
+    specular.cc
+    empirical.cc
+    surface_parameter.cc
     surface_scattering_model.cc
 )
 

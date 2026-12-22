@@ -15,6 +15,7 @@
 #include <unordered_map>
 #include <variant>
 
+#include "empirical.h"
 #include "flat_scalar.h"
 #include "fresnel.h"
 #include "lambertian.h"
@@ -23,8 +24,11 @@
 namespace surface_scattering {
 
 /// Variant type holding any concrete surface scattering model
-using SurfaceScatteringModel =
-    std::variant<LambertianSurfaceScatterer, FresnelSurfaceScatterer, FlatScalarSurfaceScatterer>;
+using SurfaceScatteringModel = std::variant<LambertianSurfaceScatterer,
+                                            FresnelSurfaceScatterer,
+                                            FlatScalarSurfaceScatterer,
+                                            TessemSurfaceScatterer,
+                                            TelsemSurfaceScatterer>;
 
 }  // namespace surface_scattering
 
@@ -35,6 +39,8 @@ using SurfaceScatteringModel = surface_scattering::SurfaceScatteringModel;
 using LambertianSurfaceScatterer = surface_scattering::LambertianSurfaceScatterer;
 using FresnelSurfaceScatterer    = surface_scattering::FresnelSurfaceScatterer;
 using FlatScalarSurfaceScatterer = surface_scattering::FlatScalarSurfaceScatterer;
+using TessemSurfaceScatterer     = surface_scattering::TessemSurfaceScatterer;
+using TelsemSurfaceScatterer     = surface_scattering::TelsemSurfaceScatterer;
 
 /** Named map of surface scattering models.
  *
@@ -50,16 +56,27 @@ struct MapOfSurfaceScatteringModel {
   /// Insert (or replace) a named model
   void add(const std::string& name, const surface_scattering::SurfaceScatteringModel& model);
 
-  /// Accumulate bulk surface scattering properties from all stored models
+  /** Accumulate bulk surface scattering properties from the stored models
+   *
+   * A model of weight zero is not evaluated, so that it need not be defined at
+   * the point.  A component that no evaluated model has stays missing.
+   *
+   * The derivatives are by the properties that the models read, and by the
+   * masks, which change the weights.  Those by a mask are zero for
+   * Weighting::Maximum, and need the model to be defined at the point also
+   * where its mask is zero for Weighting::Average.
+   */
   [[nodiscard]] surface_scattering::SurfaceScatteringModelProperties get_surface_scattering_model_properties(
-      const SurfacePoint&  surf_point,
-      Numeric              lat,
-      Numeric              lon,
-      const AscendingGrid& f_grid,
-      const Vector&        za_inc_grid,
-      const Vector&        aa_inc_grid,
-      const Vector&        za_scat_grid,
-      const Vector&        aa_scat_grid) const;
+      const SurfacePoint&                                      surf_point,
+      const SurfaceSpectralField&                              surf_spectral_field,
+      Numeric                                                  lat,
+      Numeric                                                  lon,
+      const AscendingGrid&                                     f_grid,
+      const Vector&                                            za_inc_grid,
+      const Vector&                                            aa_inc_grid,
+      const Vector&                                            za_scat_grid,
+      const Vector&                                            aa_scat_grid,
+      const std::vector<surface_scattering::SurfaceParameter>& derivatives = {}) const;
 
   // Weighting options for combining multiple models.  The raw per-model
   // weights are the SurfacePoint mask values under the model's name key
@@ -78,6 +95,11 @@ struct MapOfSurfaceScatteringModel {
  private:
   [[nodiscard]] Vector maximum_weighting(const SurfacePoint& surf_point) const;
   [[nodiscard]] Vector average_weighting(const SurfacePoint& surf_point) const;
+
+  /// The derivatives [i, j] of the weight of model j by the surface property i, at the given weights
+  [[nodiscard]] Matrix weighting_derivatives(const Vector&                                            weights,
+                                             const SurfacePoint&                                      surf_point,
+                                             const std::vector<surface_scattering::SurfaceParameter>& parameters) const;
   [[nodiscard]] Vector get_raw_weighting(const SurfacePoint& surf_point) const;
 };
 

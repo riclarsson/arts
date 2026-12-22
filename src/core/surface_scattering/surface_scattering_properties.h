@@ -3,6 +3,7 @@
 #include <matpack.h>
 
 #include <optional>
+#include <vector>
 
 #include "rtepack.h"
 
@@ -33,6 +34,13 @@ struct SurfaceScatteringModelProperties {
   std::optional<BRDFMatrix> brdf_matrix_specular;
   /// Specular emissivity vector: dims [n_f, n_za_scat, n_aa_scat, 4, 4]
   std::optional<EmissivityVector> emissivity_vector_specular;
+
+  /** The derivatives of the components by the surface properties that were asked for, in the same order
+   *
+   * That by a property of surf_spectral_field is by its value at the frequency
+   * of the component.  A missing component does not depend on the property.
+   */
+  std::vector<SurfaceScatteringModelProperties> derivatives;
 
   SurfaceScatteringModelProperties& operator+=(const SurfaceScatteringModelProperties& other);
 

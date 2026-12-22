@@ -75,14 +75,14 @@ by simply taking multiple steps of the above equation.  Thus, going from level 0
 
 Both :math:`J_i` and :math:`T_i` depend on values at levels :math:`\vec{x}_i` and :math:`\vec{x}_{i+1}`,
 even though these have been omitted for brevity.
-There are here :math:`N-1` steps or layers, and :math:`N` levels.  Note that these steps are
+There are here :math:`N` steps or layers, and :math:`N+1` levels.  Note that these steps are
 non-commutative, since the step through a layer polarizes the radiation.
 
 .. note::
 
   :math:`I_0` is often called the background radiation, as it is the radiation
   entering the atmosphere from space, from the ground, or elsewhere.
-  The background, it other words.
+  The background, in other words.
 
 If we expand the above expressions and collect them by transmittance, we get
 
@@ -807,7 +807,7 @@ for :math:`K(s)` and :math:`J(s)`.
       K_0 \frac{J_1-J_0}{r}
       &=
       \left[
-      T_0 r e^{K_0 r} +
+      T_0 r e^{K_0 r} -
       T_0 \left(e^{K_0 r}-1\right)K_0^{-1}
       \right] \frac{J_1-J_0}{r} \\
       &=

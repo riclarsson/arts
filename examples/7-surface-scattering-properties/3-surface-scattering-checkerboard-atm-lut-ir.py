@@ -151,8 +151,8 @@ def emissivity_spectrum(values):
 def surface_models():
     """The map of surface scattering models, keyed by the checkerboard tags"""
     models = arts.MapOfSurfaceScatteringModel()
-    models.add("red", arts.LambertianSurfaceScatterer(emissivity_spectrum(RED_EMISSIVITY)))
-    models.add("blue", arts.LambertianSurfaceScatterer(emissivity_spectrum(BLUE_EMISSIVITY)))
+    models.add("red", arts.LambertianSurfaceScatterer("red reflectivity"))
+    models.add("blue", arts.LambertianSurfaceScatterer("blue reflectivity"))
     return models
 
 
@@ -247,6 +247,8 @@ def build_workspace():
     ws.surf_field["t"] = surface_temperature
     ws.surf_field[RED] = red_mask
     ws.surf_field[BLUE] = lambda lat, lon: 1.0 - red_mask(lat, lon)
+    ws.surf_spectral_field["red reflectivity"] = emissivity_spectrum(RED_EMISSIVITY)
+    ws.surf_spectral_field["blue reflectivity"] = emissivity_spectrum(BLUE_EMISSIVITY)
 
     ws.surf_models = surface_models()
 

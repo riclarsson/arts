@@ -102,7 +102,7 @@ The unit of all of these is K.
 The Spectral Radiance per Wavelength
 ------------------------------------
 
-As the spectral temperature of the Rayleigh Jeans interpretation of black body spectral radiance.   The conversion is given by
+As the spectral radiance per unit wavelength, :math:`\lambda = c/\nu`.  The conversion is given by
 
 .. math::
 
@@ -115,11 +115,11 @@ The unit of all of these is W sr :math:`^{-1}` m :math:`^{-2}` m :math:`^{-1}`.
 The Spectral Radiance per Kayser
 --------------------------------
 
-As the spectral temperature of the Rayleigh Jeans interpretation of black body spectral radiance.   The conversion is given by
+As the spectral radiance per unit wavenumber, :math:`\nu/c`.  The conversion is given by
 
 .. math::
 
-  \vec{I}_{cm} = \frac{1}{c} \left[ \begin{array}{c} I_I \\ I_Q \\ I_U \\ I_V \end{array} \right],
+  \vec{I}_{cm} = c \left[ \begin{array}{c} I_I \\ I_Q \\ I_U \\ I_V \end{array} \right],
 
 where :math:`c` is the speed of light.
 

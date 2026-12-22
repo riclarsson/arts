@@ -147,14 +147,17 @@ Vector3 ecef2geodetic(Vector3 ecef, Vector2 refellipsoid) {
   return pos;
 }
 
+bool is_vertical_los(Vector2 los) {
+  const Numeric zenith = los[0] * DEG2RAD;
+  return std::abs(zenith - PI) < LOS_ZENITH_POLE_THRESHOLD or std::abs(zenith) < LOS_ZENITH_POLE_THRESHOLD;
+}
+
 std::pair<Vector3, Vector2> ecef2geodetic_los(Vector3 ecef, Vector3 decef, Vector2 refellipsoid) {
   Vector3 pos = ecef2geodetic(ecef, refellipsoid);
 
   Vector2 los = enu2los(ecef2enu(decef, pos[1], pos[2]));
 
-  const Numeric zenith = los[0] * DEG2RAD;
-
-  if (std::abs(zenith - PI) < LOS_ZENITH_POLE_THRESHOLD || std::abs(zenith) < LOS_ZENITH_POLE_THRESHOLD) {
+  if (is_vertical_los(los)) {
     los[1] = 0.0;
   } else if (fabs(pos[1]) > POLELATZZZ) {
     // Azimuth at poles needs special treatment

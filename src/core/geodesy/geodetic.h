@@ -121,6 +121,15 @@ Vector3 ecef_vector_distance(Vector3 ecef0, Vector3 ecef1);
 */
 Vector2 enu2los(Vector3 enu);
 
+/** Whether a line-of-sight is so close to vertical that its azimuth is set to 0
+
+    That is within 1e-4 rad of the zenith or the nadir, and is what
+    ecef2geodetic_los does.
+
+    @param[in]   los  Line-of-sight (za,aa)
+*/
+bool is_vertical_los(Vector2 los);
+
 /** Conversion from geocentric to ECEF coordinates
 
    @param[in]   pos   Geocentric position (r,lat,lon)

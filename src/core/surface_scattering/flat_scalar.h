@@ -6,27 +6,29 @@
 #include <surf_spectral_field.h>
 #include <xml_io_stream.h>
 
+#include "surface_parameter.h"
 #include "surface_scattering_properties.h"
 
 namespace surface_scattering {
 
 /** Flat-scalar (specular) surface scattering model.
  *
- * Mirrors the workspace method spectral_surf_reflFlatScalar: stores a scalar
- * reflectivity R(f, lat, lon) in [0, 1] (clamped) as surface spectral data.
+ * Mirrors the workspace method spectral_surf_reflFlatScalar.  The scalar
+ * reflectivity R in [0, 1] (clamped) is a property of the spectral surface
+ * field or of the surface field, see ModelParameter.
  *
- *   BRDF_specular(I->I) = Muelmat{R}        (all angles)
- *   emissivity_specular(I) = Muelmat{1 - R} (all angles)
+ *   BRDF_specular       = rtepack::power_reflectance(R) = diag(R, R, -R, -R) in the plane of incidence, at all angles
+ *   emissivity_specular = I4 - BRDF_specular
  *
- * The diffuse tensors stay zero.
+ * The diffuse tensors stay missing.
  */
 struct FlatScalarSurfaceScatterer {
-  /// Scalar reflectivity over frequency [Hz], latitude [deg], and longitude [deg].
+  /// Name of the scalar reflectivity in surf_spectral_field or surf_field.
   /// Values are expected in [0, 1]; out-of-range values are clamped.
-  SurfaceSpectralData reflectivity{};
+  String reflectivity{};
 
   FlatScalarSurfaceScatterer() = default;
-  explicit FlatScalarSurfaceScatterer(SurfaceSpectralData reflectivity_);
+  explicit FlatScalarSurfaceScatterer(String reflectivity_);
 
   FlatScalarSurfaceScatterer(const FlatScalarSurfaceScatterer&)                = default;
   FlatScalarSurfaceScatterer(FlatScalarSurfaceScatterer&&) noexcept            = default;
@@ -34,14 +36,16 @@ struct FlatScalarSurfaceScatterer {
   FlatScalarSurfaceScatterer& operator=(FlatScalarSurfaceScatterer&&) noexcept = default;
 
   [[nodiscard]] SurfaceScatteringModelProperties get_surface_scattering_model_properties(
-      const SurfacePoint&  surf_point,
-      Numeric              lat,
-      Numeric              lon,
-      const AscendingGrid& f_grid,
-      const Vector&        za_inc_grid,
-      const Vector&        aa_inc_grid,
-      const Vector&        za_scat_grid,
-      const Vector&        aa_scat_grid) const;
+      const SurfacePoint&                  surf_point,
+      const SurfaceSpectralField&          surf_spectral_field,
+      Numeric                              lat,
+      Numeric                              lon,
+      const AscendingGrid&                 f_grid,
+      const Vector&                        za_inc_grid,
+      const Vector&                        aa_inc_grid,
+      const Vector&                        za_scat_grid,
+      const Vector&                        aa_scat_grid,
+      const std::vector<SurfaceParameter>& derivatives = {}) const;
 
   friend std::ostream& operator<<(std::ostream& os, const FlatScalarSurfaceScatterer& s);
 };

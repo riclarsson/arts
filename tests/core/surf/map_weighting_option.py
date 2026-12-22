@@ -26,11 +26,6 @@ za_scat = arts.Vector([0.0, 90.0])
 aa_scat = arts.Vector([0.0])
 
 
-def lambertian(reflectivity):
-    """Build a LambertianSurfaceScatterer with a constant reflectivity."""
-    return arts.LambertianSurfaceScatterer(reflectivity)
-
-
 def brdf_element(brdf_matrix):
     """Scalar (0,0) element of the first cell. dims [nf, nzi, nai, nzs, nas, 4, 4]"""
     return float(np.array(brdf_matrix)[0, 0, 0, 0, 0, 0, 0])
@@ -99,13 +94,15 @@ def bulk(opt):
     surf_point = arts.SurfacePoint()
     for key, w in weights.items():
         surf_point[arts.SurfacePropertyTag(key)] = w
+    surf_point["reflectivity a"] = r_a
+    surf_point["reflectivity b"] = r_b
 
     mosm = Mosm()
-    mosm.add("a", lambertian(r_a))
-    mosm.add("b", lambertian(r_b))
+    mosm.add("a", arts.LambertianSurfaceScatterer("reflectivity a"))
+    mosm.add("b", arts.LambertianSurfaceScatterer("reflectivity b"))
     mosm.weighting_option = getattr(Weighting, opt)
     props = mosm.get_surface_scattering_model_properties(
-        surf_point, 0.0, 0.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
+        surf_point, arts.SurfaceSpectralField(), 0.0, 0.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
     return (brdf_element(props.brdf_matrix_diffuse),
             emissivity_element(props.emissivity_vector_diffuse))
 

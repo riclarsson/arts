@@ -10,18 +10,22 @@ in :doc:`concept.surface_scattering`; the implementation is in
 :doc:`dev.surface_scattering`.  This page describes the interface: what to
 build, where to put it, and how to wire the agendas.
 
-The three ingredients
-*********************
+The four ingredients
+********************
 
-Using the framework requires three things:
+Using the framework requires four things:
 
 1. **Models** — instances of the surface scattering model classes, collected
    in the workspace variable :attr:`~pyarts3.workspace.Workspace.surf_models`
    (a :class:`~pyarts3.arts.MapOfSurfaceScatteringModel`).
-2. **Masks** — per-model surface weights stored in
+2. **Properties** — the surface parameters that the models read, such as a
+   reflectivity, stored in
+   :attr:`~pyarts3.workspace.Workspace.surf_spectral_field` or
+   :attr:`~pyarts3.workspace.Workspace.surf_field`.
+3. **Masks** — per-model surface weights stored in
    :attr:`~pyarts3.workspace.Workspace.surf_field` under
    :class:`~pyarts3.arts.SurfacePropertyTag` keys *equal to the model names*.
-3. **Agendas** — the ``SurfaceScatteringModel`` options of
+4. **Agendas** — the ``SurfaceScatteringModel`` options of
    ``spectral_rad_surf_agenda``, which chain the scattering methods and
    call ``spectral_rad_incoming_agenda`` and
    ``spectral_rad_closed_surf_agenda`` for the incoming radiance and the
@@ -38,12 +42,14 @@ Using the framework requires three things:
     "named lookup" [ label = "surf_models[name]" shape = "ellipse" ];
     "weighting" [ label = "surf_models.weighting_option" shape = "ellipse" ];
     "masks" [ label = "surf_field[SurfacePropertyTag(name)]" shape = "ellipse" ];
-    "model classes" [ label = "Lambertian / Fresnel / FlatScalar" ];
+    "properties" [ label = "surf_spectral_field[property] or surf_field[property]" shape = "ellipse" ];
+    "model classes" [ label = "Lambertian / Fresnel / FlatScalar / Tessem / Telsem" ];
     "raw weight" [ label = "mask value at the hit point" ];
     "agenda" [ label = "spectral_rad_surf_agenda" style = "filled" ];
     "models" -> "named lookup" [ arrowhead = "none" ];
     "models" -> "weighting" [ arrowhead = "none" ];
     "named lookup" -> "model classes";
+    "properties" -> "model classes";
     "masks" -> "raw weight";
     "raw weight" -> "weighting";
     "weighting" -> "agenda";
@@ -52,75 +58,51 @@ Using the framework requires three things:
 The scattering models
 *********************
 
-There are three model families.  Each model class holds its data in a single
-:class:`~pyarts3.arts.SurfaceSpectralData` member, which may vary with
-frequency, latitude, and longitude (see `Spectral and spatial data`_):
+The first three models hold the name of the property that they read (see
+`Surface properties`_).  The last two are empirical models of microwave
+emissivity (see :ref:`Sec Empirical microwave surface emissivity`):
 
 .. list-table::
    :header-rows: 1
 
    * - Class
      - Physics
-     - Data
+     - Attributes
    * - :class:`~pyarts3.arts.LambertianSurfaceScatterer`
      - Diffuse, isotropic; reflectivity :math:`r(\nu)`
-     - ``reflectivity``
+     - ``reflectivity``, the name of :math:`r`
    * - :class:`~pyarts3.arts.FresnelSurfaceScatterer`
      - Specular; real refractive index :math:`n_2(\nu)` under medium :math:`n_1`
-     - ``refractive_index``, and ``n1`` (a :class:`float`, default 1.0)
+     - ``refractive_index``, the name of :math:`n_2`, and ``n1`` (a :class:`float`, default 1.0)
    * - :class:`~pyarts3.arts.FlatScalarSurfaceScatterer`
      - Specular; angle-independent reflectance :math:`R(\nu)`
-     - ``reflectivity``
+     - ``reflectivity``, the name of :math:`R`
+   * - :class:`~pyarts3.arts.TessemSurfaceScatterer`
+     - Specular; ocean emissivity of TESSEM
+     - ``neth`` and ``netv``; reads the surface temperature, ``"wind speed"``
+       and ``"salinity"`` from ``surf_field``
+   * - :class:`~pyarts3.arts.TelsemSurfaceScatterer`
+     - Specular; land emissivity of TELSEM
+     - ``atlas``, and ``max_distance`` (a :class:`float`, default -1.0)
 
-At run time the data is evaluated at the surface hit point for every frequency
-of the simulation ``freq_grid``.  Reflectivity-like values are expected in
-[0, 1] and are clamped; refractive indices and ``n1`` must stay positive.
+Surface properties
+******************
 
-Spectral and spatial data
-*************************
+A property lives in one of the two surface fields, under a name of your choice:
 
-A :class:`~pyarts3.arts.SurfaceSpectralData` is data over frequency [Hz],
-latitude [deg], and longitude [deg], in that order.  It is implicitly
-constructible from three kinds of data:
+- :attr:`~pyarts3.workspace.Workspace.surf_spectral_field` holds properties that
+  depend on frequency, latitude, and longitude.
+- :attr:`~pyarts3.workspace.Workspace.surf_field` holds properties that are the
+  same at all frequencies.
 
-:class:`float`
-  Constant at all frequencies and everywhere on the surface.
+A model looks its name up in both fields.  It is an error if neither field has
+the property, or if both have it.  The data types of the fields, their
+interpolation, and their extrapolation are described in :doc:`user.surf_field`.
 
-:class:`~pyarts3.arts.SpectralGeodeticField3`
-  Gridded data with the grids ``(frequency, latitude, longitude)`` —
-  *frequency first* — and data of shape ``(nfreq, nlat, nlon)``.  The data is
-  interpolated linearly in all three dimensions.  The latitude grid must lie in
-  [-90, 90] and the longitude grid in [-180, 180); 180 itself is not allowed.
-  Single-point latitude and longitude grids make the data constant in space,
-  which is how a plain spectrum is stored.
-
-A function ``f(frq, lat, lon) -> float``
-  A :class:`~pyarts3.arts.NumericTernaryOperator`, evaluated at every
-  frequency and hit point.
-
-A :class:`~pyarts3.arts.SurfaceSpectralData` can be called as
-``data(frq, lat, lon)`` to inspect the value a model will see.
-
-Outside the grids of a :class:`~pyarts3.arts.SpectralGeodeticField3`, the
-extrapolation is set per dimension and side by the attributes ``frq_low``,
-``frq_upp``, ``lat_low``, ``lat_upp``, ``lon_low``, and ``lon_upp``
-(:class:`~pyarts3.arts.InterpolationExtrapolation`): ``None`` (outside the grid
-is a user error), ``Zero``, ``Nearest`` (the edge value), or ``Linear``
-(unlimited linear extrapolation).  ``set_extrapolation(mode)`` sets all six at
-once.  The defaults follow from the data when it is constructed:
-
-- a dimension with a single grid point is ``Nearest``, so the data is constant
-  along it;
-- a dimension with several grid points is ``None``, so a query outside the
-  stored range raises a ``Limit breached`` error.
-
-Constant and functional data are defined everywhere and never extrapolate.
-
-.. tip::
-
-   The stored spectral resolution is decoupled from the simulation grid: a
-   model built on a coarse 3-point spectrum works at any simulation
-   frequency, subject to the extrapolation rule.
+The properties are evaluated at the surface hit point for every frequency of the
+simulation ``freq_grid``, so the frequencies of the data need not be those of the
+simulation.  Reflectivities are expected in [0, 1] and are clamped; refractive
+indices and ``n1`` must be positive.
 
 Building models and registering them
 ************************************
@@ -131,11 +113,17 @@ Building models and registering them
   import pyarts3 as pa
   arts = pa.arts
 
-  # A diffuse Lambertian surface with 30% reflectivity
-  lambert = arts.LambertianSurfaceScatterer(0.3)
+  # A diffuse Lambertian surface, whose reflectivity depends on frequency
+  lambert = arts.LambertianSurfaceScatterer("land reflectivity")
+  ws.surf_spectral_field["land reflectivity"] = arts.SpectralGeodeticField3(
+      data=np.array([[[0.1]], [[0.3]]]),
+      grid_names=["frequency", "latitude", "longitude"],
+      grids=[[20e9, 200e9], [0.0], [0.0]],
+  )
 
-  # A specular water-like surface
-  water = arts.FresnelSurfaceScatterer(2.7, 1.0)
+  # A specular water-like surface, with the same refractive index at all frequencies
+  water = arts.FresnelSurfaceScatterer("water refractive index")
+  ws.surf_field["water refractive index"] = 2.7
 
   ws.surf_models = arts.MapOfSurfaceScatteringModel()
   ws.surf_models.add("land", lambert)
@@ -163,6 +151,17 @@ match**; a model with no matching tag has weight 0 everywhere.  Any
 
 Masks must be non-negative; negative values abort with a user error.
 
+A model is only used where its weight is not zero, so it needs data only there.
+An ocean and a land model can share a surface, although the TELSEM atlas has no
+ocean:
+
+.. code-block:: python
+
+  ws.surf_models.add("ocean", arts.TessemSurfaceScatterer(neth, netv))
+  ws.surf_models.add("land", arts.TelsemSurfaceScatterer(atlas))
+  ws.surf_field["ocean"] = lambda lat, lon: 1.0 * (lon < 0.0)
+  ws.surf_field["land"]  = lambda lat, lon: 1.0 * (lon >= 0.0)
+
 The raw masks become model weights through ``surf_models.weighting_option``
 (:class:`~pyarts3.arts.MapOfSurfaceScatteringModel.Weighting`):
 
@@ -183,6 +182,34 @@ The raw masks become model weights through ``surf_models.weighting_option``
    ``Maximum`` it blends all models equally.  If your surface vanishes or
    behaves strangely at points where the masks are zero, this is why.
 
+Retrieving surface properties
+*****************************
+
+The scattering methods add the derivatives by the surface properties to the
+Jacobian.  Target a property in the field that holds it:
+
+.. code-block:: python
+
+  ws.measurement_sensorsInit()  # and the sensors
+  ws.jac_targetsInit()
+  ws.jac_targetsAddSurfaceSpectral(target="land reflectivity")
+  ws.jac_targetsAddSurface(target="water refractive index")
+  ws.jac_targetsAddSurface(target="wind speed", d=0.1)  # for TESSEM
+  ws.jac_targetsAddSurface(target="land")               # the mask
+  ws.jac_targetsFinalize()
+
+- The derivatives of the Lambertian, Fresnel, and flat scalar models are analytical.
+- The derivatives of TESSEM, by the surface temperature, the wind speed, and the
+  salinity, are difference quotients with the perturbation ``d`` of the target.
+- TELSEM reads no surface property and has no derivatives.
+- The derivatives by the masks are those of the weights of ``Average``.  They are
+  zero with ``Maximum``.  A model whose mask is zero at a point still has a
+  derivative by it, so with a mask as target the model needs data there too.
+- A reflectivity outside [0, 1] is clamped and has a zero derivative.
+- The derivative by the elevation does not include the change of the normal.
+
+See :doc:`user.oem` for how to retrieve the targets.
+
 Agenda wiring
 *************
 
@@ -195,7 +222,8 @@ The full setup for a sun-lit surface — every line is load-bearing:
   ws.spectral_rad_closed_surf_agendaSet(option="Blackbody")
   ws.ray_path_obs_agendaSetGeometric()  # drives the refraction-aware sun-path search
   ws.spectral_rad_surf_agendaSet(option="SurfaceScatteringModel")
-  ws.spectral_rad_obs_agendaSet(option="Emission")
+  ws.spectral_rad_obs_agendaSet(option="PathAndRadiance")
+  ws.spectral_rad_path_agendaSet(option="Emission")
 
 The ``SurfaceScatteringModel`` options of ``spectral_rad_surf_agenda``
 chain the scattering methods for you:
@@ -224,8 +252,8 @@ The non-``Direct`` methods additionally require the quadrature grids
 :attr:`~pyarts3.workspace.Workspace.az_grid_weights`; the ``Direct`` methods
 require :attr:`~pyarts3.workspace.Workspace.suns` and
 ``ray_path_obs_agenda``.  The legacy options ``Blackbody``,
-``Transmission``, and ``SurfaceReflectance`` are unrelated to this framework —
-see :doc:`user.surface_emissivity` for the older reflectance path.
+``Transmission``, and ``SurfaceReflectance`` do not use ``surf_models`` —
+see :doc:`user.surface_emissivity` for the reflectance path.
 
 The quadrature grids
 ********************
@@ -309,11 +337,10 @@ Gotchas
    - **No sun without ``SunOrCosmicBackground``**: the ``Direct`` methods
      trace the sun through ``spectral_rad_incoming_agenda``; if the space
      agenda of that chain does not know the sun, the beam radiance is zero.
-   - **No Jacobian with respect to model parameters or masks** — see
-     :ref:`Sec Surface scattering concept`.
+   - **No derivative by the masks under** ``Maximum``: a retrieval of masks
+     needs ``Average``.
    - **``max_stepsize`` dividing ``toa`` exactly** (default 1000 m) can land a
      geometric path point a few 1e-10 m above the TOA, which the atmospheric
      field rejects.  Nudge either value if you hit this.
    - **XML round-trip gaps**: ``weighting_option`` is not serialised; re-set
-     it after loading from XML.  Model data given as a Python function cannot
-     be written to XML.
+     it after loading from XML.

@@ -1,7 +1,7 @@
 """Tests for LambertianSurfaceScatterer with a spatially gridded reflectivity.
 
 The reflectivity is a SpectralGeodeticField3 over (frequency [Hz], latitude [deg],
-longitude [deg]).
+longitude [deg]) in the spectral surface field.
 
 Verifies:
 1. Construction and attribute access.
@@ -31,6 +31,7 @@ aa_inc    = arts.Vector([0.0])
 za_scat   = arts.Vector([0.0, 90.0])
 aa_scat   = arts.Vector([0.0])
 surf_pt   = arts.SurfacePoint()
+spectral  = arts.SurfaceSpectralField()
 
 # Field grids: frequency [Hz], latitude [deg], longitude [deg]
 f_field   = [1e10, 1e12]
@@ -50,14 +51,8 @@ def geodetic_field(data):
 # ---------------------------------------------------------------------------
 # Test 1: Basic construction and attribute access
 # ---------------------------------------------------------------------------
-field3 = geodetic_field(np.full((2, 2, 2), 0.5))
-scf = arts.LambertianSurfaceScatterer(field3)
-assert scf.reflectivity.data_type == "SpectralGeodeticField3", "Data type mismatch"
-stored = scf.reflectivity.data
-assert np.array_equal(np.array(stored.grids[0]), f_field), "Frequency grid mismatch"
-assert np.array_equal(np.array(stored.grids[1]), lat_field), "Latitude grid mismatch"
-assert np.array_equal(np.array(stored.grids[2]), lon_field), "Longitude grid mismatch"
-assert np.array_equal(np.array(stored.data), np.full((2, 2, 2), 0.5)), "Data mismatch"
+scf = arts.LambertianSurfaceScatterer("albedo")
+assert scf.reflectivity == "albedo", "The model holds the name of its reflectivity"
 print("Test 1 passed: construction and attribute access")
 
 
@@ -66,16 +61,17 @@ print("Test 1 passed: construction and attribute access")
 # ---------------------------------------------------------------------------
 r_uniform = 0.3
 
-sc1 = arts.LambertianSurfaceScatterer(r_uniform)
+surf_pt["constant"] = r_uniform
+sc1 = arts.LambertianSurfaceScatterer("constant")
 
-field3_uniform = geodetic_field(np.full((2, 2, 2), r_uniform))
-sc_field = arts.LambertianSurfaceScatterer(field3_uniform)
+spectral["uniform field"] = geodetic_field(np.full((2, 2, 2), r_uniform))
+sc_field = arts.LambertianSurfaceScatterer("uniform field")
 
 # Use lat=30, lon=45 (an interior point of the field grids)
 props1 = sc1.get_surface_scattering_model_properties(
-    surf_pt, 30.0, 45.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
+    surf_pt, spectral, 30.0, 45.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
 props_f = sc_field.get_surface_scattering_model_properties(
-    surf_pt, 30.0, 45.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
+    surf_pt, spectral, 30.0, 45.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
 
 brdf1  = np.array(props1.brdf_matrix_diffuse)
 brdf_f = np.array(props_f.brdf_matrix_diffuse)
@@ -103,15 +99,15 @@ data_lin = np.zeros((2, 2, 2))  # (frequency, latitude, longitude)
 data_lin[:, 0, :] = r_south   # lat = -90
 data_lin[:, 1, :] = r_north   # lat = +90
 
-field3_lin = geodetic_field(data_lin)
-sc_lin = arts.LambertianSurfaceScatterer(field3_lin)
+spectral["linear field"] = geodetic_field(data_lin)
+sc_lin = arts.LambertianSurfaceScatterer("linear field")
 
 # At lat=0, expected r = 0.5 everywhere
 expected_brdf = 0.5
 expected_emiss = 0.5
 
 props_mid = sc_lin.get_surface_scattering_model_properties(
-    surf_pt, 0.0, 0.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
+    surf_pt, spectral, 0.0, 0.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
 brdf_mid  = np.array(props_mid.brdf_matrix_diffuse)
 emiss_mid = np.array(props_mid.emissivity_vector_diffuse)
 
@@ -125,7 +121,7 @@ for fi in range(len(f_grid)):
 # Also check at lat=-90 (should give r_south) and lat=+90 (r_north)
 for lat_val, r_expected in [(-90.0, r_south), (90.0, r_north)]:
     props_e = sc_lin.get_surface_scattering_model_properties(
-        surf_pt, lat_val, 0.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
+        surf_pt, spectral, lat_val, 0.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
     brdf_e  = np.array(props_e.brdf_matrix_diffuse)
     for fi in range(len(f_grid)):
         val = float(brdf_e[fi, 0, 0, 0, 0, 0, 0])
@@ -144,12 +140,12 @@ try:
     sc_field.savexml(fname)
     sc_reload = arts.LambertianSurfaceScatterer()
     sc_reload.readxml(fname)
-    assert sc_reload.reflectivity.data_type == "SpectralGeodeticField3"
+    assert sc_reload.reflectivity == sc_field.reflectivity
 
     props_orig   = sc_field.get_surface_scattering_model_properties(
-        surf_pt, 30.0, 60.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
+        surf_pt, spectral, 30.0, 60.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
     props_reload = sc_reload.get_surface_scattering_model_properties(
-        surf_pt, 30.0, 60.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
+        surf_pt, spectral, 30.0, 60.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
 
     brdf_orig   = np.array(props_orig.brdf_matrix_diffuse)
     brdf_reload = np.array(props_reload.brdf_matrix_diffuse)
@@ -169,7 +165,7 @@ mosm.add("albedo_field", sc_field)
 assert "albedo_field" in mosm, "Model not in map"
 
 bulk = mosm.get_surface_scattering_model_properties(
-    surf_pt, 30.0, 45.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
+    surf_pt, spectral, 30.0, 45.0, f_grid, za_inc, aa_inc, za_scat, aa_scat)
 brdf_bulk = np.array(bulk.brdf_matrix_diffuse)
 assert not np.all(brdf_bulk == 0.0), "Bulk BRDF should be non-zero"
 print("Test 5 passed: MapOfSurfaceScatteringModel accepts the gridded model")
@@ -181,7 +177,8 @@ print("Test 5 passed: MapOfSurfaceScatteringModel accepts the gridded model")
 # emissivity may reach the Q/U/V channels.
 # ---------------------------------------------------------------------------
 r_test = 0.5
-sc_t6 = arts.LambertianSurfaceScatterer(r_test)
+surf_pt["test 6"] = r_test
+sc_t6 = arts.LambertianSurfaceScatterer("test 6")
 
 za_inc_t6  = arts.Vector([0.0, 45.0, 90.0])
 aa_inc_t6  = arts.Vector([0.0, 180.0])
@@ -191,7 +188,7 @@ aa_scat_t6 = arts.Vector([-90.0, 90.0])
 for sc, label in [(sc_t6, "constant reflectivity"),
                   (sc_field, "gridded reflectivity")]:
     props_t6 = sc.get_surface_scattering_model_properties(
-        surf_pt, 30.0, 45.0, f_grid, za_inc_t6, aa_inc_t6, za_scat_t6, aa_scat_t6)
+        surf_pt, spectral, 30.0, 45.0, f_grid, za_inc_t6, aa_inc_t6, za_scat_t6, aa_scat_t6)
 
     brdf_t6  = np.array(props_t6.brdf_matrix_diffuse)
     emiss_t6 = np.array(props_t6.emissivity_vector_diffuse)

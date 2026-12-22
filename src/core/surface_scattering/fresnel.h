@@ -6,38 +6,57 @@
 #include <surf_spectral_field.h>
 #include <xml_io_stream.h>
 
+#include "surface_parameter.h"
 #include "surface_scattering_properties.h"
 
 namespace surface_scattering {
 
+/** The reflectance of a surface of real refractive index, in the plane of incidence
+ *
+ * Beyond the critical angle both amplitudes are unimodular, but only to a few
+ * ulp, with a residual that depends on the math library.  Do not test the
+ * total reflection for exact equality.
+ *
+ *  @param n1    Refractive index of the medium the radiation propagates in
+ *  @param n2    Refractive index of the surface
+ *  @param angle Incidence angle [deg]
+ */
+[[nodiscard]] Muelmat fresnel_reflectance(Numeric n1, Numeric n2, Numeric angle);
+
+/** The derivative of fresnel_reflectance by the refractive index of the surface
+ *
+ * It is infinite at the critical angle.  The parameters are those of
+ * fresnel_reflectance.
+ */
+[[nodiscard]] Muelmat fresnel_reflectance_derivative(Numeric n1, Numeric n2, Numeric angle);
+
 /** Fresnel (specular) surface scattering model.
  *
- * Mirrors the workspace method spectral_surf_reflFlatRealFresnel:
- * stores a real refractive index of the surface as surface spectral data over
- * frequency, latitude, and longitude, plus the refractive index n1 of the
- * medium the radiation propagates in (default 1.0).
+ * Shares fresnel_reflectance with the workspace method
+ * spectral_surf_reflFlatRealFresnel.  The real refractive index of the surface
+ * is a property of the spectral surface field or of the surface field, see
+ * ModelParameter.  That of the medium the radiation propagates in, n1, is a
+ * number (default 1.0).
  *
- *   BRDF_specular(I->I) = fresnel_reflectance(Rv, Rh)(za_inc)
- *   emissivity_specular(I)   = I4 - fresnel_reflectance(Rv, Rh)(za)
+ *   BRDF_specular       = fresnel_reflectance(n1, n2, incidence angle), between the bases of the rays
+ *   emissivity_specular = I4 - BRDF_specular
  *
- * The reflectance depends only on the incidence zenith angle (in degrees);
- * the emissivity tensor has no incidence axis, so it is evaluated at the
- * scattering zenith angle, which (for the specular consumer) is the mirror
- * of the outgoing direction and equals the physical incidence angle.
- * The diffuse tensors stay zero.
+ * The plane of incidence and the incidence angle are those of the scattering
+ * direction and the normal of the surface point, see specular_properties.
+ * The diffuse tensors stay missing.
  */
 struct FresnelSurfaceScatterer {
-  /// Surface (medium 2) refractive index over frequency [Hz], latitude [deg],
-  /// and longitude [deg].  Values must be > 0 (checked when the properties are
-  /// computed).
-  SurfaceSpectralData refractive_index{};
+  /// Name of the refractive index of the surface (medium 2) in
+  /// surf_spectral_field or surf_field.  Values must be > 0 (checked when the
+  /// properties are computed).
+  String refractive_index{};
 
   /// Refractive index of medium 1 (the medium the radiation propagates in).
   /// Must be > 0.
   Numeric n1{1.0};
 
   FresnelSurfaceScatterer() = default;
-  explicit FresnelSurfaceScatterer(SurfaceSpectralData refractive_index_, Numeric n1_ = 1.0);
+  explicit FresnelSurfaceScatterer(String refractive_index_, Numeric n1_ = 1.0);
 
   FresnelSurfaceScatterer(const FresnelSurfaceScatterer&)                = default;
   FresnelSurfaceScatterer(FresnelSurfaceScatterer&&) noexcept            = default;
@@ -47,14 +66,16 @@ struct FresnelSurfaceScatterer {
   void check_n1() const;
 
   [[nodiscard]] SurfaceScatteringModelProperties get_surface_scattering_model_properties(
-      const SurfacePoint&  surf_point,
-      Numeric              lat,
-      Numeric              lon,
-      const AscendingGrid& f_grid,
-      const Vector&        za_inc_grid,
-      const Vector&        aa_inc_grid,
-      const Vector&        za_scat_grid,
-      const Vector&        aa_scat_grid) const;
+      const SurfacePoint&                  surf_point,
+      const SurfaceSpectralField&          surf_spectral_field,
+      Numeric                              lat,
+      Numeric                              lon,
+      const AscendingGrid&                 f_grid,
+      const Vector&                        za_inc_grid,
+      const Vector&                        aa_inc_grid,
+      const Vector&                        za_scat_grid,
+      const Vector&                        aa_scat_grid,
+      const std::vector<SurfaceParameter>& derivatives = {}) const;
 
   friend std::ostream& operator<<(std::ostream& os, const FresnelSurfaceScatterer& s);
 };

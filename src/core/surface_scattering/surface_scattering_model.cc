@@ -1,5 +1,6 @@
 #include "surface_scattering_model.h"
 
+#include <compare.h>
 #include <xml_io_base.h>
 #include <xml_io_stream_core.h>
 #include <xml_io_stream_variant.h>
@@ -85,15 +86,44 @@ Vector MapOfSurfaceScatteringModel::average_weighting(const SurfacePoint& surf_p
   return weights;
 }
 
+Matrix MapOfSurfaceScatteringModel::weighting_derivatives(
+    const Vector&                                            weights,
+    const SurfacePoint&                                      surf_point,
+    const std::vector<surface_scattering::SurfaceParameter>& parameters) const {
+  Matrix out(parameters.size(), weights.size(), 0.0);
+
+  // The winner of Maximum does not depend on by how much it wins
+  if (weighting_option != Weighting::Average) return out;
+
+  const Vector  masks = get_raw_weighting(surf_point);
+  const Numeric total = std::accumulate(masks.begin(), masks.end(), 0.0);
+  if (not(total > 0.0)) return out;
+
+  // The weights are masks / total
+  for (Size i = 0; i < parameters.size(); i++) {
+    for (Size mask = 0; const auto& key : models | stdv::keys) {
+      if (parameters[i].key == surface_scattering::SurfaceParameterKey{SurfaceKeyVal{SurfacePropertyTag{key}}}) {
+        for (Size j = 0; j < weights.size(); j++) out[i, j] = ((j == mask ? 1.0 : 0.0) - weights[j]) / total;
+      }
+      mask++;
+    }
+  }
+
+  return out;
+}
+
 surface_scattering::SurfaceScatteringModelProperties
-MapOfSurfaceScatteringModel::get_surface_scattering_model_properties(const SurfacePoint&  surf_point,
-                                                                     Numeric              lat,
-                                                                     Numeric              lon,
-                                                                     const AscendingGrid& f_grid,
-                                                                     const Vector&        za_inc_grid,
-                                                                     const Vector&        aa_inc_grid,
-                                                                     const Vector&        za_scat_grid,
-                                                                     const Vector&        aa_scat_grid) const {
+MapOfSurfaceScatteringModel::get_surface_scattering_model_properties(
+    const SurfacePoint&                                      surf_point,
+    const SurfaceSpectralField&                              surf_spectral_field,
+    Numeric                                                  lat,
+    Numeric                                                  lon,
+    const AscendingGrid&                                     f_grid,
+    const Vector&                                            za_inc_grid,
+    const Vector&                                            aa_inc_grid,
+    const Vector&                                            za_scat_grid,
+    const Vector&                                            aa_scat_grid,
+    const std::vector<surface_scattering::SurfaceParameter>& derivatives) const {
   if (models.empty()) {
     // No models at all: every component is missing (consumers read that as zero)
     return surface_scattering::SurfaceScatteringModelProperties{};
@@ -102,14 +132,30 @@ MapOfSurfaceScatteringModel::get_surface_scattering_model_properties(const Surfa
   const auto visitor = [&](const auto& model) -> surface_scattering::SurfaceScatteringModelProperties {
     static_assert(
         requires {
-          model.get_surface_scattering_model_properties(
-              surf_point, lat, lon, f_grid, za_inc_grid, aa_inc_grid, za_scat_grid, aa_scat_grid);
+          model.get_surface_scattering_model_properties(surf_point,
+                                                        surf_spectral_field,
+                                                        lat,
+                                                        lon,
+                                                        f_grid,
+                                                        za_inc_grid,
+                                                        aa_inc_grid,
+                                                        za_scat_grid,
+                                                        aa_scat_grid,
+                                                        derivatives);
         },
         "Every surface scattering model variant member must implement "
         "get_surface_scattering_model_properties");
 
-    return model.get_surface_scattering_model_properties(
-        surf_point, lat, lon, f_grid, za_inc_grid, aa_inc_grid, za_scat_grid, aa_scat_grid);
+    return model.get_surface_scattering_model_properties(surf_point,
+                                                         surf_spectral_field,
+                                                         lat,
+                                                         lon,
+                                                         f_grid,
+                                                         za_inc_grid,
+                                                         aa_inc_grid,
+                                                         za_scat_grid,
+                                                         aa_scat_grid,
+                                                         derivatives);
   };
 
   // Now we need the weighting according to weighting_option
@@ -124,14 +170,36 @@ MapOfSurfaceScatteringModel::get_surface_scattering_model_properties(const Surfa
   }
 
   //Now we have to sum if we have more than one model, but we have to weight the models according to the weights
+  //A model without weight may not be defined here, such as one of land over the ocean, and is left out
+  const Matrix dweights = weighting_derivatives(weights, surf_point, derivatives);
+
   surface_scattering::SurfaceScatteringModelProperties bsp;
-  Index                                                i = 0;
-  for (const auto& [key, model] : models) {
+  bsp.derivatives.resize(derivatives.size());
+  for (Index i = 0; const auto& model : models | stdv::values) {
+    const Numeric                weight  = weights[i];
+    const StridedConstVectorView dweight = dweights[joker, i];
+    i++;
+
+    if (weight == 0.0 and stdr::all_of(dweight, Cmp::eq(0.0))) continue;
+
     surface_scattering::SurfaceScatteringModelProperties model_props = std::visit(visitor, model);
 
-    model_props *= weights[i];
+    // The derivative of weight times properties, by the weight and by the properties
+    const auto model_derivatives = std::exchange(model_props.derivatives, {});
+    for (Size k = 0; k < derivatives.size(); k++) {
+      const auto add = [&out = bsp.derivatives[k]](surface_scattering::SurfaceScatteringModelProperties x,
+                                                   const Numeric                                        w) {
+        if (w == 0.0) return;
+        x   *= w;
+        out += x;
+      };
+      add(model_props, dweight[k]);
+      if (k < model_derivatives.size()) add(model_derivatives[k], weight);
+    }
+
+    if (weight == 0.0) continue;
+    model_props *= weight;
     bsp         += model_props;
-    i++;
   }
   return bsp;
 }
@@ -154,6 +222,9 @@ surface_scattering::SurfaceScatteringModelProperties& surface_scattering::Surfac
   add(emissivity_vector_diffuse, other.emissivity_vector_diffuse);
   add(brdf_matrix_specular, other.brdf_matrix_specular);
   add(emissivity_vector_specular, other.emissivity_vector_specular);
+
+  if (derivatives.size() < other.derivatives.size()) derivatives.resize(other.derivatives.size());
+  for (Size k = 0; k < other.derivatives.size(); k++) derivatives[k] += other.derivatives[k];
   return *this;
 }
 
@@ -163,6 +234,7 @@ surface_scattering::SurfaceScatteringModelProperties& surface_scattering::Surfac
   if (emissivity_vector_diffuse) *emissivity_vector_diffuse *= scalar;
   if (brdf_matrix_specular) *brdf_matrix_specular *= scalar;
   if (emissivity_vector_specular) *emissivity_vector_specular *= scalar;
+  for (auto& derivative : derivatives) derivative *= scalar;
   return *this;
 }
 
