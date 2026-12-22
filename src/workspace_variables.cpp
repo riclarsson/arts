@@ -1247,6 +1247,8 @@ Dimensions: *ray_path* x *suns* x *sun_path*
 
   wsv_data["fourier_mode_dimension"] = {
       .desc = R"(The number of azimuthal Fourier modes of DISORT and VDISORT.
+
+For DISORT, it can be at most *legendre_polynomial_dimension*.
 )",
       .type = "Index",
   };

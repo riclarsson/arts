@@ -746,6 +746,13 @@ Numeric poch(Index x, Index n) { return Legendre::tgamma_ratio(static_cast<Numer
 void main_data::diagonalize() {
   ARTS_TIME_REPORT
 
+  if (NFourier > NLeg)
+    arts::user_error(
+        "DISORT cannot have more Fourier modes than Legendre polynomials, got {} Fourier modes and {} Legendre "
+        "polynomials.  In the workspace, these are fourier_mode_dimension and legendre_polynomial_dimension",
+        NFourier,
+        NLeg);
+
   stdr::fill(conservative_pair_index, Index{-1});
   conservative_pair_kappa = 0.0;
   B_collect               = 0.0;
