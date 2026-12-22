@@ -12,21 +12,11 @@
 
 namespace surface_scattering {
 
-namespace {
-/** The polarization basis of a ray along k, that of the azimuth angle aa [deg] of the ray
- *
- *  A ray that is almost vertical has azimuth 0, whatever the azimuth of k is,
- *  so h is made from the azimuth and not from k.
- *
- *  The sense of the direction that the azimuth belongs to does not matter: it
- *  changes the sign of both vectors, and the Stokes vector is the same.
- */
-rtepack::polarization_basis basis(const Vector3& k, const Numeric aa) {
+rtepack::polarization_basis ray_basis(const Vector3& k, const Numeric aa) {
   Vector3 h{Conversion::cosd(aa), -Conversion::sind(aa), 0.0};
   h = normalized(h - dot(h, k) * k);
   return {cross(h, k), h};
 }
-}  // namespace
 
 Vector2 mirror_los(const Vector2& los, const SurfacePoint& surf_point) {
   const Vector3 k = los2enu(los), n = los2enu(surf_point.normal);
@@ -50,7 +40,7 @@ SpecularReflection::SpecularReflection(const Vector2& los, const SurfacePoint& s
 
   angle = Conversion::acosd(std::min(std::abs(dot(k_out, n)), Numeric{1}));
   std::tie(to_plane, from_plane) =
-      rtepack::plane_of_incidence_rotation(basis(k_in, los_in[1]), basis(k_out, los[1]), n);
+      rtepack::plane_of_incidence_rotation(ray_basis(k_in, los_in[1]), ray_basis(k_out, los[1]), n);
 }
 
 Muelmat SpecularReflection::operator()(const Muelmat& R) const { return from_plane * R * to_plane; }

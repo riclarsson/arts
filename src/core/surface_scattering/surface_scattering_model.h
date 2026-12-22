@@ -15,10 +15,14 @@
 #include <unordered_map>
 #include <variant>
 
+#include "cox_munk.h"
 #include "empirical.h"
 #include "flat_scalar.h"
 #include "fresnel.h"
+#include "hapke.h"
 #include "lambertian.h"
+#include "ross_li.h"
+#include "rpv.h"
 #include "surface_scattering_properties.h"
 
 namespace surface_scattering {
@@ -28,7 +32,11 @@ using SurfaceScatteringModel = std::variant<LambertianSurfaceScatterer,
                                             FresnelSurfaceScatterer,
                                             FlatScalarSurfaceScatterer,
                                             TessemSurfaceScatterer,
-                                            TelsemSurfaceScatterer>;
+                                            TelsemSurfaceScatterer,
+                                            HapkeSurfaceScatterer,
+                                            RPVSurfaceScatterer,
+                                            RossLiSurfaceScatterer,
+                                            CoxMunkSurfaceScatterer>;
 
 }  // namespace surface_scattering
 
@@ -41,6 +49,10 @@ using FresnelSurfaceScatterer    = surface_scattering::FresnelSurfaceScatterer;
 using FlatScalarSurfaceScatterer = surface_scattering::FlatScalarSurfaceScatterer;
 using TessemSurfaceScatterer     = surface_scattering::TessemSurfaceScatterer;
 using TelsemSurfaceScatterer     = surface_scattering::TelsemSurfaceScatterer;
+using HapkeSurfaceScatterer      = surface_scattering::HapkeSurfaceScatterer;
+using RPVSurfaceScatterer        = surface_scattering::RPVSurfaceScatterer;
+using RossLiSurfaceScatterer     = surface_scattering::RossLiSurfaceScatterer;
+using CoxMunkSurfaceScatterer    = surface_scattering::CoxMunkSurfaceScatterer;
 
 /** Named map of surface scattering models.
  *

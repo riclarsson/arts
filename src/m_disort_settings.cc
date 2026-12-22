@@ -542,8 +542,7 @@ ray_path: {:B,}
 ////////////////////////////////////////////////////////////////////////////////
 
 /* The surface is held as its reflection between the streams for each frequency, and its reflection of the sun's
-   beam at the sun's zenith angle, so the sun must be set first.  A surface with the same parameters at every
-   frequency is evaluated once, and again only where the sun's zenith angle changes. */
+   beam at the sun's zenith angle, so the sun must be set first. */
 
 namespace {
 //! The cosines of the upward streams
@@ -593,46 +592,10 @@ void set_surface(DisortSettings& disort_settings, const Index iv, const disort::
 //! Throw unless a spectral parameter has one value per frequency
 void check_spectral(const DisortSettings& disort_settings, const Vector& value, const std::string_view name) {
   if (static_cast<Index>(value.size()) != disort_settings.frequency_count())
-    arts::user_error("Spectral BRDF parameter {} must have one value per frequency: expected {}, got {}",
+    arts::user_error("The spectral {} of the surface must have one value per frequency: expected {}, got {}",
                      name,
                      disort_settings.frequency_count(),
                      value.size());
-}
-
-//! Set the surface of every frequency to the BRDF raw
-void set_brdf_surface(DisortSettings&                  disort_settings,
-                      const disort::brdf::RawFunction& raw,
-                      const Index                      azimuth_quadrature_points) {
-  const Vector mu = upward_streams(disort_settings);
-  resize_surface(disort_settings, disort_settings.fourier_mode_dimension);
-  disort::surface_reflection surface;
-  for (Index iv = 0; iv < disort_settings.frequency_count(); iv++) {
-    if (iv == 0 or disort_settings.solar_zenith_angle[iv] != disort_settings.solar_zenith_angle[iv - 1])
-      surface = disort::brdf::fourier_modes(raw,
-                                            disort_settings.fourier_mode_dimension,
-                                            mu,
-                                            mu,
-                                            sun_cosine(disort_settings, iv),
-                                            azimuth_quadrature_points);
-    set_surface(disort_settings, iv, surface);
-  }
-}
-
-//! Set the surface of each frequency iv to the BRDF raw(iv)
-void set_spectral_brdf_surface(DisortSettings&                                        disort_settings,
-                               const std::function<disort::brdf::RawFunction(Index)>& raw,
-                               const Index                                            azimuth_quadrature_points) {
-  const Vector mu = upward_streams(disort_settings);
-  resize_surface(disort_settings, disort_settings.fourier_mode_dimension);
-  for (Index iv = 0; iv < disort_settings.frequency_count(); iv++)
-    set_surface(disort_settings,
-                iv,
-                disort::brdf::fourier_modes(raw(iv),
-                                            disort_settings.fourier_mode_dimension,
-                                            mu,
-                                            mu,
-                                            sun_cosine(disort_settings, iv),
-                                            azimuth_quadrature_points));
 }
 }  // namespace
 
@@ -679,13 +642,8 @@ void disort_settingsSurfaceScatteringModel(DisortSettings&                    di
   const Index  nv      = disort_settings.frequency_count();
   const Index  N       = mu.size();
 
-  const surface_scattering::HorizontalSurface surface(surf_models,
-                                                      surf_field,
-                                                      surf_spectral_field,
-                                                      ray_point.latitude(),
-                                                      ray_point.longitude(),
-                                                      disort_settings.freq_grid,
-                                                      mu);
+  const surface_scattering::HorizontalSurface surface(
+      surf_models, surf_field, surf_spectral_field, ray_point.latitude(), ray_point.longitude(), mu);
 
   const Index NBRDF = surface.diffuse() ? disort_settings.fourier_mode_dimension : 0;
   resize_surface(disort_settings, NBRDF, surface.specular());
@@ -697,26 +655,24 @@ void disort_settingsSurfaceScatteringModel(DisortSettings&                    di
       const Numeric              mu0 = beam_cosine(disort_settings, iv);
       disort::surface_reflection reflection(NBRDF, N, N, mu0, surface.specular());
 
-      if (surface.diffuse()) {
-        // From the downward streams and, last, from the sun
-        Vector mu_in(N + (std::isnan(mu0) ? 0 : 1), mu0);
-        mu_in[Range(0, N)] = mu;
+      // From the downward streams and, last, from the sun
+      Vector mu_in(N + (std::isnan(mu0) ? 0 : 1), mu0);
+      mu_in[Range(0, N)]    = mu;
+      const auto properties = surface.reflection(disort_settings.freq_grid[iv], mu_in, azimuth);
 
-        // DISORT has only the intensity
-        const MuelmatTensor3 brdf = surface.brdf(disort_settings.freq_grid[iv], mu_in, azimuth);
-        Tensor3              samples(brdf.shape());
-        stdr::transform(brdf | by_elem, samples.elem_begin(), [](const Muelmat& M) { return M[0, 0]; });
+      // DISORT has only the intensity
+      const auto intensity = [](const Muelmat& M) { return M[0, 0]; };
+
+      if (surface.diffuse()) {
+        Tensor3 samples(properties.diffuse.shape());
+        stdr::transform(properties.diffuse | by_elem, samples.elem_begin(), intensity);
 
         const auto modes       = disort::brdf::fourier_modes(samples, NBRDF, mu0);
         reflection.brdf()      = modes.brdf();
         reflection.beam_brdf() = modes.beam_brdf();
       }
 
-      if (surface.specular()) {
-        stdr::transform(surface.specular_reflectance()[iv], reflection.specular().begin(), [](const Muelmat& M) {
-          return M[0, 0];
-        });
-      }
+      if (surface.specular()) stdr::transform(properties.specular, reflection.specular().begin(), intensity);
 
       set_surface(disort_settings, iv, reflection);
     } catch (const std::exception& e) {
@@ -728,146 +684,6 @@ void disort_settingsSurfaceScatteringModel(DisortSettings&                    di
   if (error.size()) arts::user_error("{}", error);
 }
 ARTS_METHOD_ERROR_CATCH
-
-void disort_settingsSurfaceHapke(DisortSettings& disort_settings,
-                                 const Numeric&  opposition_amplitude,
-                                 const Numeric&  opposition_width,
-                                 const Numeric&  single_scat_albedo,
-                                 const Index&    azimuth_quadrature_points) {
-  ARTS_TIME_REPORT
-
-  set_brdf_surface(disort_settings,
-                   disort::brdf::Hapke{.opposition_amplitude     = opposition_amplitude,
-                                       .opposition_width         = opposition_width,
-                                       .single_scattering_albedo = single_scat_albedo},
-                   azimuth_quadrature_points);
-}
-
-void disort_settingsSurfaceHapkeSpectral(DisortSettings& disort_settings,
-                                         const Vector&   opposition_amplitude,
-                                         const Vector&   opposition_width,
-                                         const Vector&   single_scat_albedo,
-                                         const Index&    azimuth_quadrature_points) {
-  ARTS_TIME_REPORT
-
-  check_spectral(disort_settings, opposition_amplitude, "opposition_amplitude");
-  check_spectral(disort_settings, opposition_width, "opposition_width");
-  check_spectral(disort_settings, single_scat_albedo, "single_scat_albedo");
-  set_spectral_brdf_surface(
-      disort_settings,
-      [&](const Index iv) -> disort::brdf::RawFunction {
-        return disort::brdf::Hapke{.opposition_amplitude     = opposition_amplitude[iv],
-                                   .opposition_width         = opposition_width[iv],
-                                   .single_scattering_albedo = single_scat_albedo[iv]};
-      },
-      azimuth_quadrature_points);
-}
-
-void disort_settingsSurfaceCoxMunk(DisortSettings& disort_settings,
-                                   const Numeric&  wind_speed,
-                                   const Numeric&  refractive_index,
-                                   const Index&    shadowing,
-                                   const Index&    azimuth_quadrature_points) {
-  ARTS_TIME_REPORT
-
-  if (shadowing != 0 and shadowing != 1) arts::user_error("shadowing must be 0 or 1, got {}", shadowing);
-  set_brdf_surface(
-      disort_settings,
-      disort::brdf::CoxMunk{
-          .wind_speed = wind_speed, .refractive_index = refractive_index, .shadowing = static_cast<bool>(shadowing)},
-      azimuth_quadrature_points);
-}
-
-void disort_settingsSurfaceCoxMunkSpectral(DisortSettings& disort_settings,
-                                           const Numeric&  wind_speed,
-                                           const Vector&   refractive_index,
-                                           const Index&    shadowing,
-                                           const Index&    azimuth_quadrature_points) {
-  ARTS_TIME_REPORT
-
-  if (shadowing != 0 and shadowing != 1) arts::user_error("shadowing must be 0 or 1, got {}", shadowing);
-  check_spectral(disort_settings, refractive_index, "refractive_index");
-  set_spectral_brdf_surface(
-      disort_settings,
-      [&](const Index iv) -> disort::brdf::RawFunction {
-        return disort::brdf::CoxMunk{.wind_speed       = wind_speed,
-                                     .refractive_index = refractive_index[iv],
-                                     .shadowing        = static_cast<bool>(shadowing)};
-      },
-      azimuth_quadrature_points);
-}
-
-void disort_settingsSurfaceRPV(DisortSettings& disort_settings,
-                               const Numeric&  rho0,
-                               const Numeric&  kappa,
-                               const Numeric&  asymmetry,
-                               const Numeric&  hotspot,
-                               const Index&    azimuth_quadrature_points) {
-  ARTS_TIME_REPORT
-
-  set_brdf_surface(disort_settings,
-                   disort::brdf::RPV{.rho0 = rho0, .kappa = kappa, .asymmetry = asymmetry, .hotspot = hotspot},
-                   azimuth_quadrature_points);
-}
-
-void disort_settingsSurfaceRPVSpectral(DisortSettings& disort_settings,
-                                       const Vector&   rho0,
-                                       const Vector&   kappa,
-                                       const Vector&   asymmetry,
-                                       const Vector&   hotspot,
-                                       const Index&    azimuth_quadrature_points) {
-  ARTS_TIME_REPORT
-
-  check_spectral(disort_settings, rho0, "rho0");
-  check_spectral(disort_settings, kappa, "kappa");
-  check_spectral(disort_settings, asymmetry, "asymmetry");
-  check_spectral(disort_settings, hotspot, "hotspot");
-  set_spectral_brdf_surface(
-      disort_settings,
-      [&](const Index iv) -> disort::brdf::RawFunction {
-        return disort::brdf::RPV{
-            .rho0 = rho0[iv], .kappa = kappa[iv], .asymmetry = asymmetry[iv], .hotspot = hotspot[iv]};
-      },
-      azimuth_quadrature_points);
-}
-
-void disort_settingsSurfaceRossLi(DisortSettings& disort_settings,
-                                  const Numeric&  isotropic,
-                                  const Numeric&  volumetric,
-                                  const Numeric&  geometric,
-                                  const Numeric&  hotspot_angle,
-                                  const Index&    azimuth_quadrature_points) {
-  ARTS_TIME_REPORT
-
-  set_brdf_surface(disort_settings,
-                   disort::brdf::RossLi{.isotropic     = isotropic,
-                                        .volumetric    = volumetric,
-                                        .geometric     = geometric,
-                                        .hotspot_angle = Conversion::deg2rad(hotspot_angle)},
-                   azimuth_quadrature_points);
-}
-
-void disort_settingsSurfaceRossLiSpectral(DisortSettings& disort_settings,
-                                          const Vector&   isotropic,
-                                          const Vector&   volumetric,
-                                          const Vector&   geometric,
-                                          const Numeric&  hotspot_angle,
-                                          const Index&    azimuth_quadrature_points) {
-  ARTS_TIME_REPORT
-
-  check_spectral(disort_settings, isotropic, "isotropic");
-  check_spectral(disort_settings, volumetric, "volumetric");
-  check_spectral(disort_settings, geometric, "geometric");
-  set_spectral_brdf_surface(
-      disort_settings,
-      [&](const Index iv) -> disort::brdf::RawFunction {
-        return disort::brdf::RossLi{.isotropic     = isotropic[iv],
-                                    .volumetric    = volumetric[iv],
-                                    .geometric     = geometric[iv],
-                                    .hotspot_angle = Conversion::deg2rad(hotspot_angle)};
-      },
-      azimuth_quadrature_points);
-}
 
 ////////////////////////////////////////////////////////////////////////////////
 // Disort Single scattering albedo

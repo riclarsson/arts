@@ -6,6 +6,7 @@
 
 #include <utility>
 #include <variant>
+#include <vector>
 
 namespace surface_scattering {
 
@@ -48,6 +49,14 @@ struct ModelParameter {
                  Numeric                     lat,
                  Numeric                     lon);
 };
+
+/// The parameters of the given names, see ModelParameter
+[[nodiscard]] std::vector<ModelParameter> model_parameters(const std::vector<String>&  names,
+                                                           const SurfacePoint&         surf_point,
+                                                           const SurfaceSpectralField& surf_spectral_field,
+                                                           const AscendingGrid&        f_grid,
+                                                           Numeric                     lat,
+                                                           Numeric                     lon);
 
 /** Limits reflectivities to [0, 1]
  *

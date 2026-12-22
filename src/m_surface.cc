@@ -162,7 +162,7 @@ surf_field:
   for (auto& target : jac_targets.surf) {
     if (target.type == refraction_target) {
       spectral_surf_refl_jac[target.target_pos] =
-          reflection(surface_scattering::fresnel_reflectance_derivative(n1, n2, reflection.angle));
+          reflection(surface_scattering::fresnel_reflectance_derivative(n1, n2, reflection.angle, 1.0));
     }
   }
 }

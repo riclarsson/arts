@@ -40,6 +40,18 @@ The properties of surf_spectral_field:         {:B,})",
   }
 }
 
+std::vector<ModelParameter> model_parameters(const std::vector<String>&  names,
+                                             const SurfacePoint&         surf_point,
+                                             const SurfaceSpectralField& surf_spectral_field,
+                                             const AscendingGrid&        f_grid,
+                                             const Numeric               lat,
+                                             const Numeric               lon) {
+  std::vector<ModelParameter> out;
+  out.reserve(names.size());
+  for (const String& name : names) out.emplace_back(name, surf_point, surf_spectral_field, f_grid, lat, lon);
+  return out;
+}
+
 std::pair<Vector, Vector> limited_reflectivity(const Vector& r) {
   std::pair<Vector, Vector> out{r, Vector(r.size())};
   stdr::transform(r, out.first.begin(), [](Numeric x) { return std::clamp(x, 0.0, 1.0); });

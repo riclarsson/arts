@@ -1,6 +1,7 @@
 #pragma once
 
 #include <matpack.h>
+#include <rtepack.h>
 #include <surf.h>
 
 #include <functional>
@@ -9,6 +10,16 @@
 #include "surface_scattering_properties.h"
 
 namespace surface_scattering {
+
+/** The polarization basis of a ray along k, that of the azimuth angle aa [deg] of the ray
+ *
+ *  A ray that is almost vertical has azimuth 0, whatever the azimuth of k is,
+ *  so h is made from the azimuth and not from k.
+ *
+ *  The sense of the direction that the azimuth belongs to does not matter: it
+ *  changes the sign of both vectors, and the Stokes vector is the same.
+ */
+[[nodiscard]] rtepack::polarization_basis ray_basis(const Vector3& k, Numeric aa);
 
 /** The direction that a surface mirrors into another
  *
