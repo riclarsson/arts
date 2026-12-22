@@ -29,6 +29,8 @@ Where the code lives
      - ``src/core/surface/{surf,surf_spectral_field}.{h,cpp}``
    * - Variant type, named map, weighting, blending
      - ``src/core/surface_scattering/surface_scattering_model.{h,cc}``
+   * - The models as the horizontal ground of a plane-parallel solver
+     - ``src/core/surface_scattering/horizontal_surface.{h,cc}``
    * - Output tensor types
      - ``src/core/surface_scattering/surface_scattering_properties.h``
    * - Workspace method implementations
@@ -205,6 +207,22 @@ The predefined agenda options are assembled in
 = '@'``) — filter ``@``- and ``_``-prefixed method names when comparing chains
 name-by-name.
 
+DISORT and VDISORT
+******************
+
+``HorizontalSurface`` is the surface of the map at a position as the two
+solvers need it, with the normal of horizontal ground.  It tells whether there
+is a diffuse and a specular part.  ``brdf`` samples the BRDF per steradian at
+one frequency, from the solver's streams and the beam into its upward streams
+at a list of azimuths, and ``specular_reflectance`` is the reflection matrix of
+the mirror on the streams.  It converts between the conventions of the models
+and of the solvers (see :doc:`concept.disort`), so neither knows of the other.
+
+``disort_settingsSurfaceScatteringModel`` and
+``vdisort_settingsSurfaceScatteringModel`` expand the samples in Fourier modes
+and store them in the settings.  A new model therefore works in both solvers
+without further code.
+
 Tests
 *****
 
@@ -225,6 +243,8 @@ Run with ``ctest --test-dir build -R 'tests.core.surf'``.  The layout under
   ``specular_reflection_of_fields.py``.
 - **Jacobians against perturbed surface fields**, and a retrieval of a
   reflectivity spectrum: ``surface_scattering_model_jacobian.py``.
+- **DISORT and VDISORT against ray tracing** above the same models:
+  ``tests/core/disort/surface-models.py``.
 - **Chaining and option tests**: ``spectral_rad_surface_scattering_chain.py``,
   ``spectral_rad_surface_scattering_predefined_agendas.py``,
   ``spectral_rad_surface_scattering_sun_double_count.py``.

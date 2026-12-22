@@ -75,9 +75,21 @@ struct RossLi {
                                                Numeric                mu0,
                                                Index                  azimuth_quadrature_points = 100);
 
+/** The relative azimuths [rad] in [0, pi] that fourier_modes() samples a BRDF at */
+[[nodiscard]] Vector azimuth_samples(Index azimuth_quadrature_points = 100);
+
+/** The same from a BRDF that is already sampled.
+ *
+ * samples [n_out, n_in, n_azimuth]: the physical BRDF per steradian at the
+ * azimuth_samples() of n_azimuth points.  With a beam (mu0 is not NaN), there
+ * is one more incoming direction than mu_in, the last, for the beam.
+ */
+[[nodiscard]] surface_reflection fourier_modes(const ConstTensor3View& samples, Index number_of_modes, Numeric mu0);
+
 /** The weighted sum of two surface reflections on the same directions.
  *
- * A missing higher mode in either input is treated as zero.  Weights must be
+ * Kernels, beam reflection and specular parts are combined independently.  A
+ * missing higher mode in either input is treated as zero.  Weights must be
  * finite and nonnegative, but need not sum to one; this permits both convex
  * mixtures and deliberate scaling of a surface operator.  Both must have been
  * evaluated for the same beam (or both without one).

@@ -849,7 +849,7 @@ These are the :math:`\boldsymbol{\mathcal R}_m` and
 :math:`\boldsymbol d_m` objects used in the global bottom row below.
 
 The scalar core provides Hapke, Cox--Munk, RPV, Ross--Li, and exact Lambertian
-operators.  The vector core provides a polarized Cox--Munk operator, an ideal
+operators, and takes the reflectance of a mirror.  The vector core provides a polarized Cox--Munk operator, an ideal
 flat-interface Fresnel operator, and an exact fully depolarizing Lambertian
 operator.  For the latter, only the :math:`I\leftarrow I` element of combined
 cosine mode zero is nonzero.  In the raw VDISORT normalization its value is
@@ -916,19 +916,44 @@ generic combiner permits other pairs and repeated composition.  The named
 factories use complementary fractions, whereas the generic weights need not
 sum to one.
 
-An ideal Fresnel surface is a directional delta distribution, so VDISORT
-represents it by a specular part rather than a reflection kernel: the Fresnel
-matrix :math:`\boldsymbol R(\mu)`, the same in every Fourier mode, reflects
-downward radiance at :math:`-\mu` into the upward direction :math:`\mu`.  The
-solver applies it between equal quadrature streams and, at an upward user
-direction, to the downward radiance in the partner direction :math:`-\mu`,
-which the caller must therefore also request.  Mixing sums the specular parts
-with the same weights as the kernels.  The reflected direct beam would be an
-upward beam, which the solver cannot represent, so an ideal Fresnel surface
-refuses a beam.  Mixing it with Lambertian reflection does not remove this
-limitation.  A Cox--Munk/Lambertian mixture supplies a
-finite-width polarized specular lobe and is therefore the beam-compatible
-choice.
+A flat mirror, such as an ideal Fresnel surface, is a directional delta
+distribution, so both solvers represent it by a specular part rather than a
+reflection kernel: the reflectance :math:`R(\mu)` in DISORT and the reflection
+matrix :math:`\boldsymbol R(\mu)` in VDISORT.  It is the same in every Fourier
+mode and reflects downward radiance at :math:`-\mu` into the upward direction
+:math:`\mu`.  Between equal quadrature streams it is
+
+.. math::
+
+   R_m(\mu_i,\mu_j)=\frac{\delta_{ij}\,R(\mu_i)}{(1+\delta_{m0})\,w_j\mu_j}
+
+as a scalar DISORT kernel, so the boundary quadrature adds
+:math:`R(\mu_i)` to the diagonal of the reflection operator of every mode.  An
+upward user direction :math:`\mu` needs the downward radiance at :math:`-\mu`.
+DISORT computes it itself; for VDISORT the caller must request that direction
+too.  Mixing sums the specular parts with the same weights as the kernels.
+
+The reflected direct beam would be an upward beam, which the solvers cannot
+represent, so a surface with a specular part refuses a beam.  Mixing it with
+Lambertian reflection does not remove this limitation.  A Cox--Munk/Lambertian
+mixture supplies a finite-width specular lobe and is therefore the
+beam-compatible choice.
+
+*Surface scattering models.*  The models of :doc:`concept.surface_scattering`
+give a dimensionless BRDF matrix :math:`\boldsymbol f`, which is :math:`\pi`
+times the BRDF per steradian, for a line of sight along which the incident
+radiation is seen.  This line of sight is opposite to the propagation of the
+incident radiation, so that with the scattered direction at azimuth zero
+
+.. math::
+
+   \boldsymbol\rho(\mu,\mu',\Delta\phi)
+     =\frac{1}{\pi}\,\boldsymbol f(\theta,\theta',\Delta\phi+180^\circ).
+
+The diffuse models are expanded in Fourier modes as the raw kernels above, and
+the specular ones are the specular part.  The scalar solver takes the element
+:math:`M_{00}` of both.  The ground of a plane-parallel solver is horizontal,
+so the slope of the surface has no part in it.
 
 Surface emission
 ****************

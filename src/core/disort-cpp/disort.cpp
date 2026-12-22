@@ -317,49 +317,84 @@ void fluxes::resize(AscendingGrid f, DescendingGrid a) {
   return out;
 }
 
-surface_reflection::surface_reflection(const Index NBRDF, const Index n_out, const Index N, const Numeric beam_mu)
-    : kernel(NBRDF, n_out, N, 0.0), beam_kernel(NBRDF, n_out, 0.0), beam_cosine(beam_mu) {
+namespace {
+//! Throw unless a beam cosine fits the specular part: a mirror cannot reflect a beam
+void check_specular_beam(const bool specular, const Numeric beam_mu) {
+  if (specular and not std::isnan(beam_mu))
+    arts::user_error(
+        "A specular (mirror) surface part reflects the direct beam into the single mirror direction, an "
+        "upward beam that DISORT cannot represent, so a surface with one has no beam reflection (its "
+        "beam cosine must be NaN, got {}); use a finite-width surface model such as Cox-Munk",
+        beam_mu);
+}
+}  // namespace
+
+surface_reflection::surface_reflection(
+    const Index NBRDF, const Index n_out, const Index N, const Numeric beam_mu, const bool specular)
+    : kernel(NBRDF, n_out, N, 0.0),
+      beam_kernel(NBRDF, n_out, 0.0),
+      mirror(specular ? n_out : 0, 0.0),
+      beam_cosine(beam_mu) {
   dc::check_beam_cosine(beam_mu);
+  check_specular_beam(specular, beam_mu);
 }
 
-surface_reflection::surface_reflection(Tensor3 brdf, Matrix beam_brdf, const Numeric beam_mu)
-    : kernel(std::move(brdf)), beam_kernel(std::move(beam_brdf)), beam_cosine(beam_mu) {
-  if ((beam_kernel.shape() != std::array{kernel.npages(), kernel.nrows()}))
-    arts::user_error("The beam reflection has the shape {:B,}, expected [{}, {}] for the reflection of shape {:B,}",
-                     beam_kernel.shape(),
-                     kernel.npages(),
-                     kernel.nrows(),
-                     kernel.shape());
+surface_reflection::surface_reflection(Tensor3 brdf, Matrix beam_brdf, const Numeric beam_mu, Vector specular)
+    : kernel(std::move(brdf)), beam_kernel(std::move(beam_brdf)), mirror(std::move(specular)), beam_cosine(beam_mu) {
+  if (beam_kernel.shape() != std::array{modes(), directions()} or
+      (has_specular() and static_cast<Index>(mirror.size()) != directions()))
+    arts::user_error(
+        "The surface reflection has the shapes {:B,}, {:B,} and {:B,}; expected [NBRDF, n_out, N], [NBRDF, n_out] and "
+        "[n_out] or [0]",
+        kernel.shape(),
+        beam_kernel.shape(),
+        mirror.shape());
   dc::check_beam_cosine(beam_mu);
+  check_specular_beam(has_specular(), beam_mu);
 }
 
 surface_reflection surface_reflection::like(const Index n_out) const {
-  return {modes(), n_out, streams(), beam_cosine};
+  return {modes(), n_out, streams(), beam_cosine, has_specular()};
 }
 
-void surface_reflection::set(const ConstTensor3View& brdf, const ConstMatrixView& beam_brdf, const Numeric beam_mu) {
-  // Without modes there is nothing to set, whatever the directions
-  const bool black = brdf.npages() == 0 and beam_brdf.nrows() == 0 and modes() == 0;
-  if (not black and (brdf.shape() != kernel.shape() or beam_brdf.shape() != beam_kernel.shape()))
-    arts::user_error("The surface reflection has the shapes {:B,} and {:B,}, expected {:B,} and {:B,}",
+void surface_reflection::set(const ConstTensor3View& brdf,
+                             const ConstMatrixView&  beam_brdf,
+                             const Numeric           beam_mu,
+                             const ConstVectorView&  specular) {
+  // Without modes there is no kernel to set, whatever the directions
+  const bool no_kernel = brdf.npages() == 0 and beam_brdf.nrows() == 0 and modes() == 0;
+  if ((not no_kernel and (brdf.shape() != kernel.shape() or beam_brdf.shape() != beam_kernel.shape())) or
+      specular.size() != mirror.size())
+    arts::user_error("The surface reflection has the shapes {:B,}, {:B,} and {:B,}, expected {:B,}, {:B,} and {:B,}",
                      brdf.shape(),
                      beam_brdf.shape(),
+                     specular.shape(),
                      kernel.shape(),
-                     beam_kernel.shape());
+                     beam_kernel.shape(),
+                     mirror.shape());
   dc::check_beam_cosine(beam_mu);
-  if (not black) {
+  check_specular_beam(has_specular(), beam_mu);
+  if (not no_kernel) {
     Tensor3View{kernel}     = brdf;
     MatrixView{beam_kernel} = beam_brdf;
   }
-  beam_cosine = beam_mu;
+  VectorView{mirror} = specular;
+  beam_cosine        = beam_mu;
 }
 
-void surface_reflection::set(const surface_reflection& other) { set(other.brdf(), other.beam_brdf(), other.beam_mu()); }
+void surface_reflection::set(const surface_reflection& other) {
+  set(other.brdf(), other.beam_brdf(), other.beam_mu(), other.specular());
+}
 
 namespace {
-//! Throw unless a surface reflects a beam of cosine mu0, or there is no beam or reflection
+//! Throw unless a surface reflects a beam of cosine mu0, or there is no beam
 void check_beam_reflection(const surface_reflection& surface, const bool beam, const Numeric mu0) {
-  if (beam and surface.modes() > 0 and not(surface.beam_mu() == mu0))
+  if (not beam) return;
+  if (surface.has_specular())
+    arts::user_error(
+        "A specular (mirror) surface reflects the direct beam into the single mirror direction, an "
+        "upward beam that DISORT cannot represent; use a finite-width surface model such as Cox-Munk");
+  if (surface.modes() > 0 and not(surface.beam_mu() == mu0))
     arts::user_error(
         "The surface's reflection of the direct beam is for the beam cosine {} (NaN: computed without "
         "a beam), but the beam has the cosine {}.  Compute the surface reflection with the beam: in "
@@ -538,6 +573,7 @@ void main_data::solve_for_coefs() {
   for (Index m = 0; m < NFourier; m++) {
     const bool m_equals_0 = m == 0;
     const bool has_brdf   = m < NBDRF;
+    const bool reflects   = has_brdf or surface_refl.has_specular();
 
     R             = 0.0;
     mathscr_X_pos = 0.0;
@@ -548,6 +584,8 @@ void main_data::solve_for_coefs() {
         mathscr_X_pos *= mu0 * I0 / Constant::pi;
       }
     }
+    // The specular part reflects each downward stream into the upward stream of the same cosine, in every mode
+    if (surface_refl.has_specular()) diagonal(R) += surface_refl.specular();
 
     const bool has_stable_pair = m == 0 and stdr::any_of(conservative_pair_index, [](const Index i) { return i >= 0; });
     if (not has_stable_pair) {
@@ -562,7 +600,7 @@ void main_data::solve_for_coefs() {
         }
         std::transform(
             SRC1.elem_begin(), SRC1.elem_end() - NQuad, SRC0.elem_begin(), RHS_middle.elem_begin(), std::minus{});
-        if (has_brdf) {
+        if (reflects) {
           ordinary_source_update(jvec[rf(N)],
                                  comp_data,
                                  scaled_tau_arr_with_0.back(),
@@ -576,7 +614,7 @@ void main_data::solve_for_coefs() {
       }
 
       if (has_beam_source) {
-        if (has_brdf) {
+        if (reflects) {
           BDRF_RHS_contribution = mathscr_X_pos;
           mult(BDRF_RHS_contribution, R, B_collect[m, ln, rb(N)], 1.0, 1.0);
         } else {
@@ -597,9 +635,9 @@ void main_data::solve_for_coefs() {
         RHS[Range{n - N, N}] += boundary_up[m];
       }
       // The surface transmits the radiance beneath it with 1 - R, Kirchhoff's emissivity for a Planck radiance
-      if (has_brdf) mult(RHS[Range{n - N, N}], R, boundary_up[m], -1.0, 1.0);
+      if (reflects) mult(RHS[Range{n - N, N}], R, boundary_up[m], -1.0, 1.0);
 
-      if (has_brdf)
+      if (reflects)
         mult(BDRF_LHS, R, G_collect[m, ln, rb(N)]);
       else
         BDRF_LHS = 0.0;
@@ -1197,7 +1235,8 @@ main_data::main_data(const Index NLayers_,
                      const Index NFourier_,
                      const Index Nscoeffs_,
                      const Index NLeg_all_,
-                     const Index NBDRF_)
+                     const Index NBDRF_,
+                     const bool  specular)
     : NLayers(NLayers_),
       NQuad(NQuad_),
       NLeg(NLeg_),
@@ -1216,7 +1255,7 @@ main_data::main_data(const Index NLayers_,
       Leg_coeffs_all(NLayers, NLeg_all),
       boundary_up(NFourier, N),
       boundary_down(NFourier, N),
-      surface_refl(NBDRF, N, N),
+      surface_refl(NBDRF, N, N, std::numeric_limits<Numeric>::quiet_NaN(), specular),
       // Derived data
       scale_tau(NLayers),
       scaled_omega_arr(NLayers),
@@ -1312,7 +1351,7 @@ main_data::main_data(const Index               NQuad_,
       Leg_coeffs_all(std::move(Leg_coeffs_all_)),
       boundary_up(std::move(boundary_up_)),
       boundary_down(std::move(boundary_down_)),
-      surface_refl(NBDRF, N, N),
+      surface_refl(NBDRF, N, N, std::numeric_limits<Numeric>::quiet_NaN(), surface_.has_specular()),
       mu0(mu0_),
       I0(I0_),
       phi0(phi0_),
@@ -1439,20 +1478,24 @@ void main_data::u_user(user_u_data&              data,
     arts::user_error("User polar-angle cosines must be finite, nonzero, and in [-1, 1], got {:B,}", user_mu);
 
   // The surface reflects into the upward user directions, so it is needed there
-  if (NBDRF > 0 and stdr::any_of(user_mu, Cmp::gt(0.0))) {
+  const bool specular = surface_refl.has_specular();
+  if ((NBDRF > 0 or specular) and stdr::any_of(user_mu, Cmp::gt(0.0))) {
     const Index nuser = static_cast<Index>(user_mu.size());
     if ((user_surface.brdf().shape() != std::array{NBDRF, nuser, N}) or
-        (user_surface.beam_brdf().shape() != std::array{NBDRF, nuser}))
+        (user_surface.beam_brdf().shape() != std::array{NBDRF, nuser}) or
+        (specular and static_cast<Index>(user_surface.specular().size()) != nuser))
       arts::user_error(
           "The surface reflects into the upward user directions, so their reflection must be given: "
-          "shapes [{}, {}, {}] and [{}, {}] are needed, got {:B,} and {:B,}",
+          "shapes [{}, {}, {}], [{}, {}] and [{}] (specular part) are needed, got {:B,}, {:B,} and {:B,}",
           NBDRF,
           nuser,
           N,
           NBDRF,
           nuser,
+          specular ? nuser : 0,
           user_surface.brdf().shape(),
-          user_surface.beam_brdf().shape());
+          user_surface.beam_brdf().shape(),
+          user_surface.specular().shape());
     check_beam_reflection(user_surface, has_beam_source, mu0);
   }
 
@@ -1487,108 +1530,121 @@ void main_data::u_user(user_u_data&              data,
   data.intensities.resize(user_mu.size());
   data.intensities = 0.0;
 
+  /* One Fourier mode of the radiance along mu at a scaled depth: what the ray starts with, at the top if it goes down
+     and at the surface if it goes up, and what the layers add on the way */
+  const auto fourier_mode =
+      [&](const Index m, const Numeric mu, const Numeric start, const Index layer_of_depth, const Numeric depth) {
+        const Numeric abs_mu   = std::abs(mu);
+        const bool    downward = mu < 0.0;
+
+        Numeric mode = start * std::exp(-(downward ? depth : scaled_tau_arr_with_0.back() - depth) / abs_mu);
+
+        const Index first_layer = downward ? 0 : layer_of_depth;
+        const Index last_layer  = downward ? layer_of_depth : NLayers - 1;
+        for (Index layer = first_layer; layer <= last_layer; ++layer) {
+          const Numeric layer_top    = scaled_tau_arr_with_0[layer];
+          const Numeric layer_bottom = scaled_tau_arr_with_0[layer + 1];
+          const Numeric lower        = downward ? layer_top : std::max(layer_top, depth);
+          const Numeric upper        = downward ? std::min(layer_bottom, depth) : layer_bottom;
+          if (upper <= lower) continue;
+
+          // The phase projection depends on the layer, Fourier mode, and user
+          // angle, but not on the eigenmode or particular-source ordinate values.
+          // Form it once so each source evaluation only needs a weighted sum.
+          scattering_weights = 0.0;
+          for (Index degree = m; degree < NLeg; ++degree) {
+            const Numeric factor = 0.5 * scaled_omega_arr[layer] * weighted_scaled_Leg_coeffs[layer, degree] *
+                                   poch(degree + m + 1, -2 * m) * Legendre::assoc_legendre(degree, m, mu);
+            for (Index j = 0; j < NQuad; ++j)
+              scattering_weights[j] += factor * W[j % N] * Legendre::assoc_legendre(degree, m, mu_arr[j]);
+          }
+
+          const Index pair = m == 0 ? conservative_pair_index[static_cast<std::size_t>(layer)] : Index{-1};
+          for (Index q = 0; q < NQuad; ++q) {
+            if (pair >= 0 and (q == pair or q == pair + N)) continue;
+            const Numeric source     = scattering_source(GC_collect[m, layer, joker, q]);
+            const Numeric reference  = q < N ? layer_top : layer_bottom;
+            mode                    += source * dc::user_angle_exponential_integral(
+                                                    K_collect[m, layer, q], reference, lower, upper, depth, abs_mu, downward);
+          }
+
+          if (pair >= 0) {
+            const Numeric center = 0.5 * (layer_top + layer_bottom);
+            const Numeric kappa  = conservative_pair_kappa[layer];
+            const Numeric l0     = scattering_source(G_collect[m, layer, joker, pair]);
+            const Numeric l1     = scattering_source(G_collect[m, layer, joker, pair + N]);
+            const Numeric c0     = C_collect[m, layer, pair];
+            const Numeric c1     = C_collect[m, layer, pair + N];
+            const Numeric ac     = l0 * c0 + l1 * c1;
+            const Numeric as     = l0 * c1 + kappa * kappa * l1 * c0;
+
+            const auto [integral_c, integral_s] =
+                dc::centered_pair_integrals(kappa, center, lower, upper, depth, abs_mu, downward);
+            mode += ac * integral_c + as * integral_s;
+          }
+
+          if (has_beam_source) {
+            Numeric source = scattering_source(B_collect[m, layer]);
+            for (Index degree = m; degree < NLeg; ++degree) {
+              source += scaled_omega_arr[layer] * I0 * (2 - (m == 0)) / (4 * Constant::pi) *
+                        weighted_scaled_Leg_coeffs[layer, degree] * poch(degree + m + 1, -2 * m) *
+                        Legendre::assoc_legendre(degree, m, mu) * Legendre::assoc_legendre(degree, m, -mu0);
+            }
+            mode +=
+                source * dc::user_angle_exponential_integral(-1.0 / mu0, 0.0, lower, upper, depth, abs_mu, downward);
+          }
+
+          if (has_source_poly && m == 0) {
+            const Numeric midpoint  = 0.5 * (lower + upper);
+            const Numeric halfwidth = 0.5 * (upper - lower);
+            Numeric       integral  = 0.0;
+            for (Index k = 0; k < static_cast<Index>(source_quadrature.first.size()); ++k) {
+              const Numeric scaled_point = midpoint + halfwidth * source_quadrature.first[k];
+              for (Index state = 0; state < NQuad; ++state)
+                data.particular[state] = source_particular(layer, state, scaled_point);
+              Numeric polynomial = 0.0;
+              for (Index coefficient = Nscoeffs - 1; coefficient >= 0; --coefficient) {
+                polynomial = std::fma(polynomial, scaled_point, scaled_source_poly_coeffs[layer, coefficient]);
+              }
+              const Numeric source    = scattering_source(data.particular) + polynomial;
+              const Numeric distance  = downward ? depth - scaled_point : scaled_point - depth;
+              integral               += source_quadrature.second[k] * source * std::exp(-distance / abs_mu) / abs_mu;
+            }
+            mode += halfwidth * integral;
+          }
+        }
+
+        return mode;
+      };
+
   for (Size iu = 0; iu < user_mu.size(); ++iu) {
-    const Numeric mu       = user_mu[iu];
-    const Numeric abs_mu   = std::abs(mu);
-    const bool    downward = mu < 0.0;
+    const Numeric mu = user_mu[iu];
 
     for (Index m = 0; m < NFourier; ++m) {
-      Numeric mode = external_boundary(m, mu);
-      if (downward) {
-        mode *= std::exp(-scaled_output / abs_mu);
-      } else {
-        const Index bottom_layer = NLayers - 1;
-        Numeric     bottom       = mode;
+      Numeric start = external_boundary(m, mu);
+      if (mu > 0.0) {
+        // The reflection of the downward field, and the radiance beneath the surface transmitted with 1 - R
+        const Index   bottom_layer = NLayers - 1;
+        const Numeric beneath      = start;
         if (m < NBDRF) {
-          // The reflection of the downward field, and the radiance beneath the surface transmitted with 1 - R
           for (Index j = 0; j < N; ++j) {
-            bottom += (1 + (m == 0)) * user_surface.brdf()[m, static_cast<Index>(iu), j] * mu_arr[j] * W[j] *
-                      (um[bottom_layer, m, N + j] - boundary_up[m, j]);
+            start += (1 + (m == 0)) * user_surface.brdf()[m, static_cast<Index>(iu), j] * mu_arr[j] * W[j] *
+                     (um[bottom_layer, m, N + j] - boundary_up[m, j]);
           }
           if (has_beam_source) {
-            bottom += user_surface.beam_brdf()[m, static_cast<Index>(iu)] * mu0 * I0 / Constant::pi *
-                      std::exp(-scaled_tau_arr_with_0.back() / mu0);
+            start += user_surface.beam_brdf()[m, static_cast<Index>(iu)] * mu0 * I0 / Constant::pi *
+                     std::exp(-scaled_tau_arr_with_0.back() / mu0);
           }
         }
-        mode = bottom * std::exp(-(scaled_tau_arr_with_0.back() - scaled_output) / abs_mu);
-      }
-
-      const Index first_layer = downward ? 0 : output_layer;
-      const Index last_layer  = downward ? output_layer : NLayers - 1;
-      for (Index layer = first_layer; layer <= last_layer; ++layer) {
-        const Numeric layer_top    = scaled_tau_arr_with_0[layer];
-        const Numeric layer_bottom = scaled_tau_arr_with_0[layer + 1];
-        const Numeric lower        = downward ? layer_top : std::max(layer_top, scaled_output);
-        const Numeric upper        = downward ? std::min(layer_bottom, scaled_output) : layer_bottom;
-        if (upper <= lower) continue;
-
-        // The phase projection depends on the layer, Fourier mode, and user
-        // angle, but not on the eigenmode or particular-source ordinate values.
-        // Form it once so each source evaluation only needs a weighted sum.
-        scattering_weights = 0.0;
-        for (Index degree = m; degree < NLeg; ++degree) {
-          const Numeric factor = 0.5 * scaled_omega_arr[layer] * weighted_scaled_Leg_coeffs[layer, degree] *
-                                 poch(degree + m + 1, -2 * m) * Legendre::assoc_legendre(degree, m, mu);
-          for (Index j = 0; j < NQuad; ++j)
-            scattering_weights[j] += factor * W[j % N] * Legendre::assoc_legendre(degree, m, mu_arr[j]);
-        }
-
-        const Index pair = m == 0 ? conservative_pair_index[static_cast<std::size_t>(layer)] : Index{-1};
-        for (Index q = 0; q < NQuad; ++q) {
-          if (pair >= 0 and (q == pair or q == pair + N)) continue;
-          const Numeric source     = scattering_source(GC_collect[m, layer, joker, q]);
-          const Numeric reference  = q < N ? layer_top : layer_bottom;
-          mode                    += source * dc::user_angle_exponential_integral(
-                                                  K_collect[m, layer, q], reference, lower, upper, scaled_output, abs_mu, downward);
-        }
-
-        if (pair >= 0) {
-          const Numeric center = 0.5 * (layer_top + layer_bottom);
-          const Numeric kappa  = conservative_pair_kappa[layer];
-          const Numeric l0     = scattering_source(G_collect[m, layer, joker, pair]);
-          const Numeric l1     = scattering_source(G_collect[m, layer, joker, pair + N]);
-          const Numeric c0     = C_collect[m, layer, pair];
-          const Numeric c1     = C_collect[m, layer, pair + N];
-          const Numeric ac     = l0 * c0 + l1 * c1;
-          const Numeric as     = l0 * c1 + kappa * kappa * l1 * c0;
-
-          const auto [integral_c, integral_s] =
-              dc::centered_pair_integrals(kappa, center, lower, upper, scaled_output, abs_mu, downward);
-          mode += ac * integral_c + as * integral_s;
-        }
-
-        if (has_beam_source) {
-          Numeric source = scattering_source(B_collect[m, layer]);
-          for (Index degree = m; degree < NLeg; ++degree) {
-            source += scaled_omega_arr[layer] * I0 * (2 - (m == 0)) / (4 * Constant::pi) *
-                      weighted_scaled_Leg_coeffs[layer, degree] * poch(degree + m + 1, -2 * m) *
-                      Legendre::assoc_legendre(degree, m, mu) * Legendre::assoc_legendre(degree, m, -mu0);
-          }
-          mode += source *
-                  dc::user_angle_exponential_integral(-1.0 / mu0, 0.0, lower, upper, scaled_output, abs_mu, downward);
-        }
-
-        if (has_source_poly && m == 0) {
-          const Numeric midpoint  = 0.5 * (lower + upper);
-          const Numeric halfwidth = 0.5 * (upper - lower);
-          Numeric       integral  = 0.0;
-          for (Index k = 0; k < static_cast<Index>(source_quadrature.first.size()); ++k) {
-            const Numeric scaled_point = midpoint + halfwidth * source_quadrature.first[k];
-            for (Index state = 0; state < NQuad; ++state)
-              data.particular[state] = source_particular(layer, state, scaled_point);
-            Numeric polynomial = 0.0;
-            for (Index coefficient = Nscoeffs - 1; coefficient >= 0; --coefficient) {
-              polynomial = std::fma(polynomial, scaled_point, scaled_source_poly_coeffs[layer, coefficient]);
-            }
-            const Numeric source    = scattering_source(data.particular) + polynomial;
-            const Numeric distance  = downward ? scaled_output - scaled_point : scaled_point - scaled_output;
-            integral               += source_quadrature.second[k] * source * std::exp(-distance / abs_mu) / abs_mu;
-          }
-          mode += halfwidth * integral;
+        if (specular) {
+          const Numeric down =
+              fourier_mode(m, -mu, external_boundary(m, -mu), bottom_layer, scaled_tau_arr_with_0.back());
+          start += user_surface.specular()[iu] * (down - beneath);
         }
       }
 
-      data.intensities[iu] += mode * std::cos(static_cast<Numeric>(m) * (phi0 - phi));
+      data.intensities[iu] +=
+          fourier_mode(m, mu, start, output_layer, scaled_output) * std::cos(static_cast<Numeric>(m) * (phi0 - phi));
     }
     data.intensities[iu] *= I0_orig;
   }
@@ -2104,6 +2160,8 @@ coupling_result couple(main_data&    atmosphere,
   const Size  N            = Nquad / 2;
   const Size  Nfourier     = atm_up.nrows();
   const Size  nbrdfs       = atmosphere.surface().modes();
+  const bool  specular     = atmosphere.surface().has_specular();
+  const Size  nreflect     = specular ? Nfourier : nbrdfs;  // The specular part reflects in every mode
   const Range front        = rf(N);
   const Range back         = rb(N);
 
@@ -2121,13 +2179,14 @@ coupling_result couple(main_data&    atmosphere,
   auto              eatm_sum     = matpack::eigen::as_eigen(atm_sum);
   auto              esubsurf_sum = matpack::eigen::as_eigen(subsurf_sum);
 
-  const Tensor3 ImR = [nbrdfs, N, &atmosphere] -> Tensor3 {
-    Tensor3 R(nbrdfs, N, N);
+  const Tensor3 ImR = [&] {
+    Tensor3 R(nreflect, N, N, 0.0);
 
-    for (Size m = 0; m < nbrdfs; ++m) {
-      const bool m_equals_0_bool = m == 0;
-      einsum<"ij", "", "ij", "j", "j">(
-          R[m], -(1 + m_equals_0_bool), atmosphere.surface().brdf()[m], atmosphere.mu()[rf(N)], atmosphere.weights());
+    for (Size m = 0; m < nreflect; ++m) {
+      if (m < nbrdfs)
+        einsum<"ij", "", "ij", "j", "j">(
+            R[m], -(1 + (m == 0)), atmosphere.surface().brdf()[m], atmosphere.mu()[rf(N)], atmosphere.weights());
+      if (specular) diagonal(R[m]) -= atmosphere.surface().specular();
       diagonal(R[m]) += 1.0;
     }
 
@@ -2141,7 +2200,7 @@ coupling_result couple(main_data&    atmosphere,
 
     // The atmosphere-to-subsurface transmission factor is 1-R; the atmosphere applies the same to the subsurface
     // radiance that it takes as its upward boundary.
-    for (Size m = 0; m < nbrdfs; ++m) { eatm_sum.row(m) = ImR[m] * eatm_sum.row(m); }
+    for (Size m = 0; m < nreflect; ++m) { eatm_sum.row(m) = ImR[m] * eatm_sum.row(m); }
 
     res = subsurface.layer_um(0);
     clamp(res, 0.0, std::numeric_limits<Numeric>::max());
@@ -2189,6 +2248,7 @@ void DisortSettings::resize(Index          quadrature_dimension_,
   surface_beam_brdf.resize(nfreq, 0, quadrature_dimension / 2);
   surface_beam_mu.resize(nfreq);
   surface_beam_mu = std::numeric_limits<Numeric>::quiet_NaN();
+  surface_specular.resize(nfreq, 0);
   optical_thicknesses.resize(nfreq, nlay);
   single_scattering_albedo.resize(nfreq, nlay);
   fractional_scattering.resize(nfreq, nlay);
@@ -2210,7 +2270,10 @@ bool DisortSettings::ok() const {
       (surface_brdf.shape() !=
        std::array{nfreq, surface_brdf.npages(), quadrature_dimension / 2, quadrature_dimension / 2}) or
       (surface_beam_brdf.shape() != std::array{nfreq, surface_brdf.npages(), quadrature_dimension / 2}) or
-      (surface_beam_mu.shape() != std::array{nfreq}) or (optical_thicknesses.shape() != std::array{nfreq, nlay}) or
+      (surface_beam_mu.shape() != std::array{nfreq}) or
+      (surface_specular.shape() != std::array{nfreq, quadrature_dimension / 2} and
+       surface_specular.shape() != std::array{nfreq, Index{0}}) or
+      (optical_thicknesses.shape() != std::array{nfreq, nlay}) or
       (single_scattering_albedo.shape() != std::array{nfreq, nlay}) or
       (fractional_scattering.shape() != std::array{nfreq, nlay}) or
       (delta_m_peak_moments.shape() != std::array{nfreq, nlay, legendre_polynomial_dimension}) or
@@ -2242,14 +2305,15 @@ disort::main_data DisortSettings::init() const {
                            fourier_mode_dimension,
                            source_polynomial.ncols(),
                            legendre_coefficients.ncols(),
-                           surface_brdf.npages());
+                           surface_brdf.npages(),
+                           surface_specular.ncols() > 0);
 }
 
 disort::main_data& DisortSettings::set(disort::main_data& dis, Index iv) const {
   using Conversion::cosd;
   using Conversion::deg2rad;
 
-  dis.surface(surface_brdf[iv], surface_beam_brdf[iv], surface_beam_mu[iv]);
+  dis.surface(surface_brdf[iv], surface_beam_brdf[iv], surface_beam_mu[iv], surface_specular[iv]);
 
   dis.tau(optical_thicknesses[iv]);
   dis.solar_zenith()         = cosd(solar_zenith_angle[iv]);
@@ -2272,7 +2336,7 @@ disort::main_data& DisortSettings::set_cdisort(disort::main_data& dis, Index iv)
   using Conversion::cosd;
   using Conversion::deg2rad;
 
-  dis.surface(surface_brdf[iv], surface_beam_brdf[iv], surface_beam_mu[iv]);
+  dis.surface(surface_brdf[iv], surface_beam_brdf[iv], surface_beam_mu[iv], surface_specular[iv]);
 
   dis.tau(optical_thicknesses[iv]);
   dis.solar_zenith()        = cosd(solar_zenith_angle[iv]);
@@ -2303,6 +2367,7 @@ void xml_io_stream<DisortSettings>::read(std::istream& is_xml, DisortSettings& v
   xml_read_from_stream(is_xml, v.surface_brdf, pbifs);
   xml_read_from_stream(is_xml, v.surface_beam_brdf, pbifs);
   xml_read_from_stream(is_xml, v.surface_beam_mu, pbifs);
+  xml_read_from_stream(is_xml, v.surface_specular, pbifs);
   xml_read_from_stream(is_xml, v.optical_thicknesses, pbifs);
   xml_read_from_stream(is_xml, v.single_scattering_albedo, pbifs);
   xml_read_from_stream(is_xml, v.fractional_scattering, pbifs);
@@ -2337,6 +2402,7 @@ void xml_io_stream<DisortSettings>::write(std::ostream&         os_xml,
   xml_write_to_stream(os_xml, v.surface_brdf, pbofs, "surface_brdf");
   xml_write_to_stream(os_xml, v.surface_beam_brdf, pbofs, "surface_beam_brdf");
   xml_write_to_stream(os_xml, v.surface_beam_mu, pbofs, "surface_beam_mu");
+  xml_write_to_stream(os_xml, v.surface_specular, pbofs, "surface_specular");
   xml_write_to_stream(os_xml, v.optical_thicknesses, pbofs, "Tau");
   xml_write_to_stream(os_xml, v.single_scattering_albedo, pbofs, "albedo");
   xml_write_to_stream(os_xml, v.fractional_scattering, pbofs, "fractional_scattering");

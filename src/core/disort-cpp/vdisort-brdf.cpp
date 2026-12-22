@@ -105,6 +105,16 @@ surface_reflection lambertian_fourier_modes(const Numeric          albedo,
   return out;
 }
 
+Vector azimuth_samples(const Index azimuth_quadrature_points) {
+  if (azimuth_quadrature_points <= 0)
+    throw std::invalid_argument("The BPrDF azimuth quadrature must contain at least one point");
+
+  Vector nodes(azimuth_quadrature_points), weights(azimuth_quadrature_points);
+  Legendre::PositiveDoubleGaussLegendre(nodes, weights);
+  nodes *= Constant::two_pi;
+  return nodes;
+}
+
 surface_reflection fourier_modes(const RawFunction&     raw,
                                  const Index            number_of_modes,
                                  const ConstVectorView& mu_out,
@@ -112,35 +122,46 @@ surface_reflection fourier_modes(const RawFunction&     raw,
                                  const Numeric          mu0,
                                  const Index            azimuth_quadrature_points) {
   if (not raw) throw std::invalid_argument("A raw polarized BPrDF is required");
-  if (azimuth_quadrature_points <= 0)
-    throw std::invalid_argument("The BPrDF azimuth quadrature must contain at least one point");
 
-  auto   out = zero_reflection(number_of_modes, mu_out, mu_in, mu0);
-  Vector nodes(azimuth_quadrature_points), weights(azimuth_quadrature_points);
+  const Vector             azimuth = azimuth_samples(azimuth_quadrature_points);
+  const Size               nin     = mu_in.size();
+  rtepack::muelmat_tensor3 samples(mu_out.size(), nin + (std::isnan(mu0) ? 0 : 1), azimuth.size());
+  for (Size i = 0; i < mu_out.size(); ++i)
+    for (Index j = 0; j < samples.extent(1); ++j)
+      for (Size k = 0; k < azimuth.size(); ++k)
+        samples[i, j, k] = raw(mu_out[i], j < static_cast<Index>(nin) ? std::abs(mu_in[j]) : mu0, azimuth[k]);
+
+  return fourier_modes(samples, number_of_modes, mu0);
+}
+
+surface_reflection fourier_modes(const rtepack::muelmat_tensor3_const_view& samples,
+                                 const Index                                number_of_modes,
+                                 const Numeric                              mu0) {
+  const bool  beam = not std::isnan(mu0);
+  const Index n_in = samples.extent(1) - (beam ? 1 : 0), n_azimuth = samples.extent(2);
+  if (n_in < 0) throw std::invalid_argument("The samples of the BPrDF have no incoming direction for the beam");
+
+  if (number_of_modes < 0) throw std::invalid_argument("The number of BRDF Fourier modes cannot be negative");
+  surface_reflection out(number_of_modes, samples.extent(0), n_in, mu0);
+
+  Vector nodes(n_azimuth), weights(n_azimuth);
   Legendre::PositiveDoubleGaussLegendre(nodes, weights);
 
   // cos(m phi_k) and sin(m phi_k) at the nodes phi_k on [0, 2 pi]
-  Matrix cosine(number_of_modes, azimuth_quadrature_points), sine(number_of_modes, azimuth_quadrature_points);
+  Matrix cosine(number_of_modes, n_azimuth), sine(number_of_modes, n_azimuth);
   for (Index m = 0; m < number_of_modes; ++m)
-    for (Index k = 0; k < azimuth_quadrature_points; ++k) {
+    for (Index k = 0; k < n_azimuth; ++k) {
       cosine[m, k] = std::cos(static_cast<Numeric>(m) * (Constant::two_pi * nodes[k]));
       sine[m, k]   = std::sin(static_cast<Numeric>(m) * (Constant::two_pi * nodes[k]));
     }
 
-  // The BPrDF at the nodes, sampled once for all modes
-  rtepack::muelmat_vector samples(azimuth_quadrature_points);
-  const auto              sample = [&](const Numeric outgoing, const Numeric incoming) {
-    for (Index k = 0; k < azimuth_quadrature_points; ++k)
-      samples[k] = raw(outgoing, std::abs(incoming), Constant::two_pi * nodes[k]);
-  };
-
   // The ordinary cosine and sine coefficients (1 / 2 pi) int R cos(m phi) dphi of mode m, by the rule on [0, 2 pi],
   // with the factor 2 (2 - delta_m0); the sine one also with sine_sign
-  const auto ordinary = [&](const Index m, const Numeric sine_sign) {
+  const auto ordinary = [&](const Index i, const Index j, const Index m, const Numeric sine_sign) {
     std::pair<rtepack::muelmat, rtepack::muelmat> cs{rtepack::muelmat{0.0}, rtepack::muelmat{0.0}};
-    for (Index k = 0; k < azimuth_quadrature_points; ++k) {
-      cs.first  += weights[k] * cosine[m, k] * samples[k];
-      cs.second += weights[k] * sine[m, k] * samples[k];
+    for (Index k = 0; k < n_azimuth; ++k) {
+      cs.first  += weights[k] * cosine[m, k] * samples[i, j, k];
+      cs.second += weights[k] * sine[m, k] * samples[i, j, k];
     }
     const Numeric factor  = 2.0 * (m == 0 ? 1.0 : 2.0);
     cs.first             *= factor;
@@ -148,22 +169,20 @@ surface_reflection fourier_modes(const RawFunction&     raw,
     return cs;
   };
 
-  for (Size i = 0; i < mu_out.size(); ++i) {
-    for (Size j = 0; j < mu_in.size(); ++j) {
-      sample(mu_out[i], mu_in[j]);
+  for (Index i = 0; i < out.directions(); ++i) {
+    for (Index j = 0; j < n_in; ++j) {
       for (Index m = 0; m < number_of_modes; ++m) {
-        const auto [ordinary_cosine, ordinary_sine] = ordinary(m, 1.0);
+        const auto [ordinary_cosine, ordinary_sine] = ordinary(i, j, m, 1.0);
         fill_combined(
             out.brdf()[cosine_mode, m, i, j], out.brdf()[sine_mode, m, i, j], ordinary_cosine, ordinary_sine, m);
       }
     }
-    if (std::isnan(mu0)) continue;
+    if (not beam) continue;
 
     // The beam has only cosine azimuth terms; VDISORT reconstructs its modes with phi_in - phi_out, whereas the
     // raw BPrDF is parameterized by phi_out - phi_in
-    sample(mu_out[i], mu0);
     for (Index m = 0; m < number_of_modes; ++m) {
-      const auto [ordinary_cosine, ordinary_sine] = ordinary(m, -1.0);
+      const auto [ordinary_cosine, ordinary_sine] = ordinary(i, n_in, m, -1.0);
       for (Index row = 0; row < 4; ++row)
         for (Index column = 0; column < 4; ++column) {
           out.beam_brdf()[cosine_mode, m, i][row, column] =

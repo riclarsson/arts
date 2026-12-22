@@ -59,6 +59,23 @@ struct Fresnel {
                                                Numeric                mu0,
                                                Index                  azimuth_quadrature_points = 100);
 
+/** The relative azimuths [rad] in [0, 2 pi] that fourier_modes() samples a BPrDF at.
+ *
+ * They are the azimuth of the outgoing less that of the incoming propagation,
+ * counterclockwise as seen from above.
+ */
+[[nodiscard]] Vector azimuth_samples(Index azimuth_quadrature_points = 100);
+
+/** The same from a BPrDF that is already sampled.
+ *
+ * samples [n_out, n_in, n_azimuth]: the physical BPrDF per steradian at the
+ * azimuth_samples() of n_azimuth points.  With a beam (mu0 is not NaN), there
+ * is one more incoming direction than mu_in, the last, for the beam.
+ */
+[[nodiscard]] surface_reflection fourier_modes(const rtepack::muelmat_tensor3_const_view& samples,
+                                               Index                                      number_of_modes,
+                                               Numeric                                    mu0);
+
 /** A scalar BRDF as a fully depolarizing surface.
  *
  * The scalar value is placed in M00 and every other Mueller element is zero.

@@ -29,7 +29,8 @@ Workspace methods
   agendas have VDISORT counterparts named with ``vdisort`` in place of
   ``disort``.  Those of VDISORT take and give Stokes vectors where DISORT's
   take and give numbers.  Delta-M-plus scaling and the coupled calculations
-  are DISORT's only, and Fresnel surfaces are VDISORT's only.  Both solvers
+  are DISORT's only, and ``vdisort_settingsSurfaceFresnel`` is VDISORT's only.
+  Both solvers
   have subsurface calculations, each with its own methods; that of VDISORT is
   described in `Subsurface emission with VDISORT`_.
 * **Shared variables and options.**  Both solvers use the same quadrature,
@@ -46,10 +47,14 @@ Workspace methods
   RPV, Ross-Li, and Fresnel for VDISORT, each also spectral) store the
   surface's reflection between the streams, and its reflection of the sun's
   beam at the sun's zenith angle.  Set the sun before the surface: a solver
-  with a beam refuses a surface computed for another sun.  A Fresnel surface
-  cannot reflect a beam, so VDISORT refuses it with a sun.  For radiances at
-  user directions, the low-level solvers also need the surface's reflection
-  into those directions, for the same sun.
+  with a beam refuses a surface computed for another sun.  A mirror, such as a
+  Fresnel surface, cannot reflect a beam, so the solvers refuse it with a sun.
+  For radiances at user directions, the low-level solvers also need the
+  surface's reflection into those directions, for the same sun.
+* **Surface scattering models.**  ``disort_settingsSurfaceScatteringModel`` and
+  ``vdisort_settingsSurfaceScatteringModel`` set the surface to that of
+  :attr:`~pyarts3.workspace.Workspace.surf_models`.  See
+  :ref:`Sec Surface scattering models in the solvers`.
 * **Surface emission.**  The upward boundary is the radiance beneath the
   surface: surface emission by temperature sets it to the Planck radiance
   of the surface temperature.  The solvers transmit it through the surface

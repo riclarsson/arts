@@ -2,6 +2,7 @@
 #include <arts_omp.h>
 #include <disort-brdf.h>
 #include <disort.h>
+#include <horizontal_surface.h>
 #include <legendre.h>
 #include <matpack.h>
 #include <path_point.h>
@@ -14,6 +15,7 @@
 #include <concepts>
 #include <exception>
 #include <functional>
+#include <limits>
 #include <numeric>
 #include <ranges>
 #include <string_view>
@@ -558,8 +560,14 @@ Numeric sun_cosine(const DisortSettings& disort_settings, const Index iv) {
   return mu0 > 0.0 ? mu0 : std::numeric_limits<Numeric>::quiet_NaN();
 }
 
-//! Size the surface for NBRDF Fourier modes
-void resize_surface(DisortSettings& disort_settings, const Index NBRDF) {
+//! The cosine of the zenith angle of frequency iv's sun, or NaN without a sun above the horizon
+Numeric beam_cosine(const DisortSettings& disort_settings, const Index iv) {
+  return disort_settings.solar_source[iv] > 0.0 ? sun_cosine(disort_settings, iv)
+                                                : std::numeric_limits<Numeric>::quiet_NaN();
+}
+
+//! Size the surface for NBRDF Fourier modes, with a specular part if specular
+void resize_surface(DisortSettings& disort_settings, const Index NBRDF, const bool specular = false) {
   const Index nv = disort_settings.frequency_count();
   const Index N  = disort_settings.quadrature_dimension / 2;
   if (disort_settings.solar_zenith_angle.size() != static_cast<Size>(nv))
@@ -571,6 +579,7 @@ void resize_surface(DisortSettings& disort_settings, const Index NBRDF) {
   disort_settings.surface_brdf.resize(nv, NBRDF, N, N);
   disort_settings.surface_beam_brdf.resize(nv, NBRDF, N);
   disort_settings.surface_beam_mu.resize(nv);
+  disort_settings.surface_specular.resize(nv, specular ? N : 0);
 }
 
 //! Set the surface of frequency iv
@@ -578,6 +587,7 @@ void set_surface(DisortSettings& disort_settings, const Index iv, const disort::
   disort_settings.surface_brdf[iv]      = surface.brdf();
   disort_settings.surface_beam_brdf[iv] = surface.beam_brdf();
   disort_settings.surface_beam_mu[iv]   = surface.beam_mu();
+  disort_settings.surface_specular[iv]  = surface.specular();
 }
 
 //! Throw unless a spectral parameter has one value per frequency
@@ -655,6 +665,69 @@ void disort_settingsSurfaceLambertian(DisortSettings&                           
                 iv,
                 disort::brdf::lambertian_fourier_modes(albedo[iv], 1, mu, mu, sun_cosine(disort_settings, iv)));
 }
+
+void disort_settingsSurfaceScatteringModel(DisortSettings&                    disort_settings,
+                                           const PropagationPathPoint&        ray_point,
+                                           const SurfaceField&                surf_field,
+                                           const SurfaceSpectralField&        surf_spectral_field,
+                                           const MapOfSurfaceScatteringModel& surf_models,
+                                           const Index&                       azimuth_quadrature_points) try {
+  ARTS_TIME_REPORT
+
+  const Vector mu      = upward_streams(disort_settings);
+  const Vector azimuth = disort::brdf::azimuth_samples(azimuth_quadrature_points);
+  const Index  nv      = disort_settings.frequency_count();
+  const Index  N       = mu.size();
+
+  const surface_scattering::HorizontalSurface surface(surf_models,
+                                                      surf_field,
+                                                      surf_spectral_field,
+                                                      ray_point.latitude(),
+                                                      ray_point.longitude(),
+                                                      disort_settings.freq_grid,
+                                                      mu);
+
+  const Index NBRDF = surface.diffuse() ? disort_settings.fourier_mode_dimension : 0;
+  resize_surface(disort_settings, NBRDF, surface.specular());
+
+  String error;
+#pragma omp parallel for if (arts_omp_parallel(static_cast<Size>(nv)))
+  for (Index iv = 0; iv < nv; iv++) {
+    try {
+      const Numeric              mu0 = beam_cosine(disort_settings, iv);
+      disort::surface_reflection reflection(NBRDF, N, N, mu0, surface.specular());
+
+      if (surface.diffuse()) {
+        // From the downward streams and, last, from the sun
+        Vector mu_in(N + (std::isnan(mu0) ? 0 : 1), mu0);
+        mu_in[Range(0, N)] = mu;
+
+        // DISORT has only the intensity
+        const MuelmatTensor3 brdf = surface.brdf(disort_settings.freq_grid[iv], mu_in, azimuth);
+        Tensor3              samples(brdf.shape());
+        stdr::transform(brdf | by_elem, samples.elem_begin(), [](const Muelmat& M) { return M[0, 0]; });
+
+        const auto modes       = disort::brdf::fourier_modes(samples, NBRDF, mu0);
+        reflection.brdf()      = modes.brdf();
+        reflection.beam_brdf() = modes.beam_brdf();
+      }
+
+      if (surface.specular()) {
+        stdr::transform(surface.specular_reflectance()[iv], reflection.specular().begin(), [](const Muelmat& M) {
+          return M[0, 0];
+        });
+      }
+
+      set_surface(disort_settings, iv, reflection);
+    } catch (const std::exception& e) {
+#pragma omp critical
+      if (error.empty()) error = e.what();
+    }
+  }
+
+  if (error.size()) arts::user_error("{}", error);
+}
+ARTS_METHOD_ERROR_CATCH
 
 void disort_settingsSurfaceHapke(DisortSettings& disort_settings,
                                  const Numeric&  opposition_amplitude,
@@ -1050,6 +1123,16 @@ Agenda disort_settings_agendaSetup(const settings_agenda_setup_layer_emission_ty
     case Lambertian:
       agenda.add("disort_settingsNoSurfaceEmission");
       agenda.add("disort_settingsSurfaceLambertian", SetWsv{"value", surf_lambertian_value});
+      break;
+    case ThermalSurfaceScatteringModel:
+      agenda.add("ray_pointLowestFromPath");
+      agenda.add("disort_settingsSurfaceEmissionByTemperature");
+      agenda.add("disort_settingsSurfaceScatteringModel");
+      break;
+    case SurfaceScatteringModel:
+      agenda.add("ray_pointLowestFromPath");
+      agenda.add("disort_settingsNoSurfaceEmission");
+      agenda.add("disort_settingsSurfaceScatteringModel");
       break;
   }
 

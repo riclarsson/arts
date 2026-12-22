@@ -323,8 +323,7 @@ The settings and radiance types are in
   cosine system and [0, 0, U, V] in the sine system of mode 0.
 * The surface is held per frequency as data, as in DISORT: the Fourier
   reflection between the streams, the reflection of the sun's beam with the
-  cosine it was evaluated at, and, for VDISORT, a specular part (Fresnel)
-  or none.  The setter methods evaluate a surface model once for constant
+  cosine it was evaluated at, and a specular part (a mirror) or none.  The setter methods evaluate a surface model once for constant
   parameters, again where the sun's zenith angle changes, and per frequency
   for spectral ones; the solver's surface is allocated once, from the number
   of modes and whether there is a specular part, and the settings copy each

@@ -316,6 +316,42 @@ check.
    ``examples/7-surface-scattering-properties/`` contains runnable checkerboard
    scenes (pure surface, with atmospheric LUTs, IR, and camera variants).
 
+.. _Sec Surface scattering models in the solvers:
+
+The models below DISORT and VDISORT
+***********************************
+
+The multiple scattering solvers use the same models, masks, and properties as
+their lower boundary.  Select them by name when setting up the solver:
+
+.. code-block:: python
+
+  ws.vdisort_settings_agendaSetup(surf_setting="ThermalSurfaceScatteringModel")
+  ws.vdisort_spectral_rad_fieldProfile()
+
+  ws.disort_settings_agendaSetup(surf_setting="ThermalSurfaceScatteringModel")
+  ws.disort_spectral_rad_fieldProfile()
+
+``ThermalSurfaceScatteringModel`` also sets the emission by the surface
+temperature, and ``SurfaceScatteringModel`` does not.  In an agenda of your own,
+call ``vdisort_settingsSurfaceScatteringModel`` or
+``disort_settingsSurfaceScatteringModel`` after the sun is set.
+
+- **All models work in both solvers.**  VDISORT uses the full matrices of the
+  models.  DISORT uses only the reflection of intensity into intensity, which
+  for a Fresnel surface is the mean of the two polarizations.
+- **The ground is horizontal.**  The solvers are plane-parallel, so the slope of
+  the surface is ignored.  The masks and the properties are those at the lowest
+  point of the ray path.
+- **No mirror below a sun.**  The solvers cannot represent the mirror image of
+  the sun's beam.  It is an error to combine a specular model with a sun above
+  the horizon.  Diffuse models reflect the sun.
+- **A model needs a weight.**  It is an error if no model has a weight at the
+  position.
+- **No Jacobian.**  The solvers give no derivatives by the surface properties.
+
+See :doc:`user.disort` for the solvers.
+
 Gotchas
 *******
 

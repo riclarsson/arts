@@ -1465,6 +1465,27 @@ void test_range_size() {
   const auto it = stdr::lower_bound(ConstMatrixView{m}, 2.0, {}, [](const auto& v) { return v[0]; });
   if (it.pos != 1) arts::user_error("lower_bound over rows found row {}, expected 1", it.pos);
 }
+
+void test_diagonal() {
+  // The elements of m are their own positions, 10 * row + column
+  Matrix m(6, 6);
+  for (Index i = 0; i < 6; i++)
+    for (Index j = 0; j < 6; j++) m[i, j] = static_cast<Numeric>(10 * i + j);
+
+  const auto check = [](const auto& diag, const Vector& expected) {
+    if (not stdr::equal(diag, expected)) arts::user_error("The diagonal is {:B,}, expected {:B,}", diag, expected);
+  };
+  check(diagonal(m), {0, 11, 22, 33, 44, 55});
+  check(diagonal(m[Range(3, 3), Range(0, 3)]), {30, 41, 52});
+  check(diagonal(transpose(m[Range(0, 3), Range(3, 3)])), {3, 14, 25});
+  check(diagonal(m[StridedRange(0, 3, 2), StridedRange(1, 3, 2)]), {1, 23, 45});
+
+  // Writing to the diagonal of a block changes nothing else
+  Matrix block(6, 6, 0.0), expected(6, 6, 0.0);
+  diagonal(block[Range(3, 3), Range(0, 3)]) = 1.0;
+  for (Index i = 0; i < 3; i++) expected[3 + i, i] = 1.0;
+  if (block != expected) arts::user_error("The matrix is\n{:B,}\nexpected\n{:B,}", block, expected);
+}
 }  // namespace
 
 #define EXECUTE_TEST(X)                                                       \
@@ -1490,6 +1511,7 @@ int main() try {
   EXECUTE_TEST(test_print)
   EXECUTE_TEST(test_sort)
   EXECUTE_TEST(test_range_size)
+  EXECUTE_TEST(test_diagonal)
 
   return EXIT_SUCCESS;
 } catch (std::exception& e) {

@@ -53,33 +53,52 @@ struct fluxes {
  * beam_brdf [NBRDF, n_out]: R_m(mu_o, mu0) from the direct beam, at the beam
  *   cosine beam_mu; beam_mu is NaN when it was computed without a beam, and a
  *   solver with a beam refuses a surface whose beam_mu is not its own.
+ * specular [n_out], or empty: the mirror part R(mu_o).  Radiance propagating
+ *   down at the cosine mu is reflected into the upward direction of the same
+ *   cosine and azimuth, I_up(mu) = R(mu) I_down(mu), in every Fourier mode.
+ *   It cannot reflect the direct beam (its mirror image is an upward beam),
+ *   so a solver with a beam refuses it, and it is never for a beam (beam_mu
+ *   is NaN).
  *
- * The shapes are those it is constructed with.  Its data is set in place,
- * through the views or set(), so nothing is reallocated; beam_mu is set only
- * with the beam reflection it belongs to.  A surface without modes reflects
- * nothing, whatever its directions.
+ * The shapes, and whether there is a specular part, are those it is
+ * constructed with.  Its data is set in place, through the views or set(), so
+ * nothing is reallocated; beam_mu is set only with the beam reflection it
+ * belongs to.  A surface without modes or specular part reflects nothing,
+ * whatever its directions.
  *
  * On the solver's upward streams (n_out = N) it is main_data's surface, which
  * the settings set for each frequency.  At user directions it is the
- * reflection u_user() needs there: like() makes one for the modes, streams and
- * beam of the solver's surface, or brdf:: evaluates a surface model there.
+ * reflection u_user() needs there: like() makes one for the modes, streams,
+ * beam and specular part of the solver's surface, or brdf:: evaluates a
+ * surface model there.
  */
 class surface_reflection {
   Tensor3 kernel{};       // [NBRDF, n_out, N]
   Matrix  beam_kernel{};  // [NBRDF, n_out]
+  Vector  mirror{};       // [n_out] or [0]
   Numeric beam_cosine{std::numeric_limits<Numeric>::quiet_NaN()};
 
  public:
   /** No reflection */
   surface_reflection() = default;
 
-  /** Zero reflection of NBRDF modes from N streams into n_out directions, for the beam cosine beam_mu (NaN: none) */
-  surface_reflection(Index NBRDF, Index n_out, Index N, Numeric beam_mu = std::numeric_limits<Numeric>::quiet_NaN());
+  /** Zero reflection of NBRDF modes from N streams into n_out directions, for the beam cosine beam_mu (NaN: none),
+   * with a (zero) specular part if specular */
+  surface_reflection(Index   NBRDF,
+                     Index   n_out,
+                     Index   N,
+                     Numeric beam_mu  = std::numeric_limits<Numeric>::quiet_NaN(),
+                     bool    specular = false);
 
-  /** The reflection brdf [NBRDF, n_out, N] and beam_brdf [NBRDF, n_out], for the beam cosine beam_mu (NaN: none) */
-  surface_reflection(Tensor3 brdf, Matrix beam_brdf, Numeric beam_mu = std::numeric_limits<Numeric>::quiet_NaN());
+  /** The reflection brdf [NBRDF, n_out, N] and beam_brdf [NBRDF, n_out], for the beam cosine beam_mu (NaN: none),
+   * and the specular part [n_out] or none */
+  surface_reflection(Tensor3 brdf,
+                     Matrix  beam_brdf,
+                     Numeric beam_mu  = std::numeric_limits<Numeric>::quiet_NaN(),
+                     Vector  specular = {});
 
-  /** Zero reflection of this one's modes from its streams into n_out directions, for its beam cosine */
+  /** Zero reflection of this one's modes from its streams into n_out directions, for its beam cosine, with a (zero)
+   * specular part if it has one */
   [[nodiscard]] surface_reflection like(Index n_out) const;
 
   /** The number of Fourier modes, NBRDF */
@@ -90,6 +109,9 @@ class surface_reflection {
 
   /** The number of downward streams reflected from, N */
   [[nodiscard]] Index streams() const { return kernel.ncols(); }
+
+  /** Whether there is a specular part */
+  [[nodiscard]] bool has_specular() const { return not mirror.empty(); }
 
   /** The beam cosine of the beam reflection, NaN if computed without a beam */
   [[nodiscard]] Numeric beam_mu() const { return beam_cosine; }
@@ -102,8 +124,15 @@ class surface_reflection {
   [[nodiscard]] ConstMatrixView beam_brdf() const { return beam_kernel; }
   [[nodiscard]] MatrixView      beam_brdf() { return beam_kernel; }
 
+  //! [n_out] or [0]
+  [[nodiscard]] ConstVectorView specular() const { return mirror; }
+  [[nodiscard]] VectorView      specular() { return mirror; }
+
   /** Set the reflection in place, for the beam cosine beam_mu (NaN: none); the shapes must be this one's */
-  void set(const ConstTensor3View& brdf, const ConstMatrixView& beam_brdf, Numeric beam_mu);
+  void set(const ConstTensor3View& brdf,
+           const ConstMatrixView&  beam_brdf,
+           Numeric                 beam_mu,
+           const ConstVectorView&  specular);
 
   /** Set the reflection in place from one of the same shapes */
   void set(const surface_reflection& other);
@@ -222,7 +251,7 @@ class main_data {
   Matrix             Leg_coeffs_all{};      // [NLayers, NLeg_all]
   Matrix             boundary_up{};         // [NFourier, N], beneath the surface, transmitted with 1 - R
   Matrix             boundary_down{};       // [NFourier, N]
-  surface_reflection surface_refl{};        // [NBDRF, N, N] and [NBDRF, N] on the streams
+  surface_reflection surface_refl{};        // [NBDRF, N, N], [NBDRF, N] and [N] or [0] on the streams
   Numeric            mu0{};
   Numeric            I0{};
   Numeric            phi0{};
@@ -331,7 +360,8 @@ class main_data {
             const Index NFourier,
             const Index Nscoeffs,
             const Index NLeg_all,
-            const Index NBDRF);
+            const Index NBDRF,
+            const bool  specular = false);
 
   /** Construct and solve a scalar discrete-ordinate problem from complete inputs. */
   main_data(const Index               NQuad,
@@ -419,8 +449,8 @@ class main_data {
    * TERPSO, and USRINT path.
    *
    * user_surface [NBDRF, NUser, N]: the surface's reflection into the user
-   * directions (only the upward ones are read, so it may be evaluated at
-   * |mu| for all).  It is required, with the beam's cosine, for an upward
+   * directions, with a specular part [NUser] if the solver's surface has one
+   * (only the upward ones are read, so it may be evaluated at |mu| for all).  It is required, with the beam's cosine, for an upward
    * user direction over a reflecting surface; otherwise this throws.
    */
   void u_user(user_u_data&              data,
@@ -775,9 +805,13 @@ class main_data {
   //! The radiance incident at the top on the downward streams, Fourier modes - NFourier x N
   [[nodiscard]] auto downward_boundary() { return MatrixView{boundary_down}; }
 
-  //! Set the surface's reflection on the streams in place - [NBDRF, N, N] and [NBDRF, N], for the beam cosine beam_mu
-  void surface(const ConstTensor3View& brdf, const ConstMatrixView& beam_brdf, Numeric beam_mu) {
-    surface_refl.set(brdf, beam_brdf, beam_mu);
+  //! Set the surface's reflection on the streams in place - [NBDRF, N, N], [NBDRF, N] and [N] or [0], for the beam
+  //! cosine beam_mu
+  void surface(const ConstTensor3View& brdf,
+               const ConstMatrixView&  beam_brdf,
+               Numeric                 beam_mu,
+               const ConstVectorView&  specular) {
+    surface_refl.set(brdf, beam_brdf, beam_mu, specular);
   }
 
   //! Set the surface's reflection on the streams in place from one of the solver's shapes
@@ -845,6 +879,10 @@ struct DisortSettings {
 
   // freq_grid.size(), the beam cosine of surface_beam_brdf, NaN where it was computed without a beam
   Vector surface_beam_mu{};
+
+  // freq_grid.size() x quadrature_dimension / 2, the specular part on the upward streams, or freq_grid.size() x 0
+  // without one
+  Matrix surface_specular{};
 
   // freq_grid.size() x [alt_grid.size() - 1]
   Matrix optical_thicknesses{};
@@ -1154,6 +1192,9 @@ surface_beam_brdf.shape():                                )-x-"sv,
 surface_beam_mu.shape():                                  )-x-"sv,
           v.surface_beam_mu.shape(),
           R"-x-( - should be freq_grid.size().
+surface_specular.shape():                                 )-x-"sv,
+          v.surface_specular.shape(),
+          R"-x-( - should be freq_grid.size() x (quadrature_dimension / 2) or freq_grid.size() x 0.
 optical_thicknesses.shape():                              )-x-"sv,
           v.optical_thicknesses.shape(),
           R"-x-( - should be freq_grid.size() x [alt_grid.size() - 1].
@@ -1225,6 +1266,10 @@ surface_beam_brdf:
 surface_beam_mu:
 )-x-"sv,
                        v.surface_beam_mu,
+                       R"-x-(
+surface_specular:
+)-x-"sv,
+                       v.surface_specular,
                        R"-x-(
 optical_thicknesses:
 )-x-"sv,

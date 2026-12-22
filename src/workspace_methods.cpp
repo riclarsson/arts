@@ -7350,6 +7350,33 @@ The surface reflects the sun's beam at the sun's zenith angle, so set the sun fi
   };
   wsm_data["vdisort_settingsSurfaceLambertian"] = vdisort_method("disort_settingsSurfaceLambertian");
 
+  wsm_data["disort_settingsSurfaceScatteringModel"] = {
+      .desc      = R"(Sets the surface to that of *surf_models*.
+
+The models are those of the ``spectral_radSurfaceScattering`` methods, such as
+*spectral_radSurfaceScatteringDiffuse*, with the same surface masks and the same
+properties of *surf_field* and *surf_spectral_field*.  They are evaluated at the
+position of *ray_point* as horizontal ground.
+
+A specular model is a mirror.  The sun's beam cannot be reflected by a mirror (its
+mirror image is an upward beam), so a sun above the horizon and a specular model
+cannot be combined.
+
+The surface emits what it does not reflect if its temperature is set, see
+*disort_settingsSurfaceEmissionByTemperature*.
+
+The surface reflects the sun's beam at the sun's zenith angle, so set the sun first.
+)",
+      .author    = {"Richard Larsson"},
+      .out       = {"disort_settings"},
+      .in        = {"disort_settings", "ray_point", "surf_field", "surf_spectral_field", "surf_models"},
+      .gin       = {"azimuth_quadrature_points"},
+      .gin_type  = {"Index"},
+      .gin_value = {Index{100}},
+      .gin_desc  = {"Number of azimuth quadrature points used for each Fourier coefficient of a diffuse model"},
+  };
+  wsm_data["vdisort_settingsSurfaceScatteringModel"] = vdisort_method("disort_settingsSurfaceScatteringModel");
+
   wsm_data["disort_settingsSurfaceHapke"] = {
       .desc      = R"(Sets a Hapke surface BRDF and computes its DISORT cosine Fourier modes.
 

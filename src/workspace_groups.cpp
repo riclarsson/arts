@@ -927,6 +927,7 @@ corresponds to ``alt_grid[1:]``; the top boundary is omitted.
 #. *Tensor4* The Fourier modes of the surface's bidirectional reflectance distribution function between the streams
 #. *Tensor3* The same from the direct beam
 #. *Vector* The beam cosine of the beam's reflection, NaN where it was computed without a beam
+#. *Matrix* The specular part on the streams, or none
 #. *Matrix* Optical thicknesses
 #. *Matrix* Single scattering albedos
 #. *Matrix* Fractional scattering

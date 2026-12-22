@@ -58,6 +58,16 @@ surface_reflection lambertian_fourier_modes(const Numeric          albedo,
   return out;
 }
 
+Vector azimuth_samples(const Index azimuth_quadrature_points) {
+  if (azimuth_quadrature_points <= 0)
+    throw std::invalid_argument("The BRDF azimuth quadrature must contain at least one point");
+
+  Vector nodes(azimuth_quadrature_points), weights(azimuth_quadrature_points);
+  Legendre::PositiveDoubleGaussLegendre(nodes, weights);
+  nodes *= Constant::pi;
+  return nodes;
+}
+
 surface_reflection fourier_modes(const RawFunction&     raw,
                                  const Index            number_of_modes,
                                  const ConstVectorView& mu_out,
@@ -65,33 +75,45 @@ surface_reflection fourier_modes(const RawFunction&     raw,
                                  const Numeric          mu0,
                                  const Index            azimuth_quadrature_points) {
   if (not raw) throw std::invalid_argument("A raw BRDF function is required");
-  if (azimuth_quadrature_points <= 0)
-    throw std::invalid_argument("The BRDF azimuth quadrature must contain at least one point");
 
-  auto   out = zero_reflection(number_of_modes, mu_out, mu_in, mu0);
-  Vector nodes(azimuth_quadrature_points), weights(azimuth_quadrature_points);
+  const Vector azimuth = azimuth_samples(azimuth_quadrature_points);
+  const Size   nin     = mu_in.size();
+  Tensor3      samples(mu_out.size(), nin + (std::isnan(mu0) ? 0 : 1), azimuth.size());
+  for (Size i = 0; i < mu_out.size(); ++i)
+    for (Index j = 0; j < samples.nrows(); ++j)
+      for (Size k = 0; k < azimuth.size(); ++k)
+        samples[i, j, k] = raw(mu_out[i], j < static_cast<Index>(nin) ? std::abs(mu_in[j]) : mu0, azimuth[k]);
+
+  return fourier_modes(samples, number_of_modes, mu0);
+}
+
+surface_reflection fourier_modes(const ConstTensor3View& samples, const Index number_of_modes, const Numeric mu0) {
+  const bool  beam = not std::isnan(mu0);
+  const Index n_in = samples.nrows() - (beam ? 1 : 0), n_azimuth = samples.ncols();
+  if (n_in < 0) throw std::invalid_argument("The samples of the BRDF have no incoming direction for the beam");
+
+  if (number_of_modes < 0) throw std::invalid_argument("The number of BRDF Fourier modes cannot be negative");
+  surface_reflection out(number_of_modes, samples.npages(), n_in, mu0);
+
+  Vector nodes(n_azimuth), weights(n_azimuth);
   Legendre::PositiveDoubleGaussLegendre(nodes, weights);
 
   // cos(m pi x_k) at the nodes x_k on [0, 1]
-  Matrix cosine(number_of_modes, azimuth_quadrature_points);
+  Matrix cosine(number_of_modes, n_azimuth);
   for (Index m = 0; m < number_of_modes; ++m)
-    for (Index k = 0; k < azimuth_quadrature_points; ++k)
-      cosine[m, k] = std::cos(static_cast<Numeric>(m) * (Constant::pi * nodes[k]));
+    for (Index k = 0; k < n_azimuth; ++k) cosine[m, k] = std::cos(static_cast<Numeric>(m) * (Constant::pi * nodes[k]));
 
-  // R_m(o, i) = pi (2 - delta_m0) sum_k w_k rho(o, i, pi x_k) cos(m pi x_k), rho sampled once for all modes
-  Vector     rho(azimuth_quadrature_points);
-  const auto modes = [&](auto&& coefficients, const Numeric outgoing, const Numeric incoming) {
-    for (Index k = 0; k < azimuth_quadrature_points; ++k)
-      rho[k] = raw(outgoing, std::abs(incoming), Constant::pi * nodes[k]);
+  // R_m(o, i) = pi (2 - delta_m0) sum_k w_k rho(o, i, pi x_k) cos(m pi x_k)
+  const auto modes = [&](auto&& coefficients, const ConstVectorView& rho) {
     for (Index m = 0; m < number_of_modes; ++m) {
       Numeric coefficient = 0.0;
-      for (Index k = 0; k < azimuth_quadrature_points; ++k) coefficient += weights[k] * rho[k] * cosine[m, k];
+      for (Index k = 0; k < n_azimuth; ++k) coefficient += weights[k] * rho[k] * cosine[m, k];
       coefficients[m] = Constant::pi * (m == 0 ? 1.0 : 2.0) * coefficient;
     }
   };
-  for (Size i = 0; i < mu_out.size(); ++i) {
-    for (Size j = 0; j < mu_in.size(); ++j) modes(out.brdf()[joker, i, j], mu_out[i], mu_in[j]);
-    if (not std::isnan(mu0)) modes(out.beam_brdf()[joker, i], mu_out[i], mu0);
+  for (Index i = 0; i < out.directions(); ++i) {
+    for (Index j = 0; j < n_in; ++j) modes(out.brdf()[joker, i, j], samples[i, j]);
+    if (beam) modes(out.beam_brdf()[joker, i], samples[i, n_in]);
   }
   return out;
 }
@@ -113,8 +135,12 @@ surface_reflection combine_fourier_modes(const surface_reflection& first,
         first.beam_mu(),
         second.beam_mu()));
 
+  // The weighted sum of the specular parts, or none if no weighted component has one
+  const auto has = [](const surface_reflection& x, const Numeric weight) { return weight != 0.0 and x.has_specular(); };
+  const bool specular = has(first, first_weight) or has(second, second_weight);
+
   const Index        nmodes = std::max(first.modes(), second.modes());
-  surface_reflection out(nmodes, first.directions(), first.streams(), first.beam_mu());
+  surface_reflection out(nmodes, first.directions(), first.streams(), first.beam_mu(), specular);
   const auto         add = [&out](const surface_reflection& x, const Numeric weight) {
     if (weight == 0.0) return;
     for (Index m = 0; m < x.modes(); ++m) {
@@ -123,6 +149,7 @@ surface_reflection combine_fourier_modes(const surface_reflection& first,
         out.beam_brdf()[m, i] += weight * x.beam_brdf()[m, i];
       }
     }
+    for (Size i = 0; i < x.specular().size(); ++i) out.specular()[i] += weight * x.specular()[i];
   };
   add(first, first_weight);
   add(second, second_weight);

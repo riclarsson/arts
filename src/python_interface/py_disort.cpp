@@ -49,31 +49,37 @@ void py_disort(py::module_& m) try {
 
   py::class_<disort::surface_reflection> dsr(disort_nm, "SurfaceReflection");
   dsr.def(py::init<>(), "No reflection")
-      .def(py::init<Index, Index, Index, Numeric>(),
+      .def(py::init<Index, Index, Index, Numeric, bool>(),
            "NBRDF"_a,
            "n_out"_a,
            "N"_a,
-           "beam_mu"_a = std::numeric_limits<Numeric>::quiet_NaN(),
+           "beam_mu"_a  = std::numeric_limits<Numeric>::quiet_NaN(),
+           "specular"_a = false,
            "Zero reflection of NBRDF modes from N streams into n_out directions, for the beam cosine beam_mu (NaN: "
-           "none)")
-      .def(py::init<Tensor3, Matrix, Numeric>(),
+           "none), with a (zero) specular part if specular")
+      .def(py::init<Tensor3, Matrix, Numeric, Vector>(),
            "brdf"_a,
            "beam_brdf"_a,
-           "beam_mu"_a = std::numeric_limits<Numeric>::quiet_NaN(),
+           "beam_mu"_a  = std::numeric_limits<Numeric>::quiet_NaN(),
+           "specular"_a = Vector{},
            "The reflection brdf [NBRDF, n_out, N] and beam_brdf [NBRDF, n_out], for the beam cosine beam_mu (NaN: "
-           "none)")
+           "none), and the specular part [n_out] or none")
       .def("like",
            &disort::surface_reflection::like,
            "n_out"_a,
-           "Zero reflection of this one's modes from its streams into n_out directions, for its beam cosine")
+           "Zero reflection of this one's modes from its streams into n_out directions, for its beam cosine, with a "
+           "(zero) specular part if it has one")
       .def(
           "set",
-          [](disort::surface_reflection& x, const Tensor3& brdf, const Matrix& beam_brdf, Numeric beam_mu) {
-            x.set(brdf, beam_brdf, beam_mu);
-          },
+          [](disort::surface_reflection& x,
+             const Tensor3&              brdf,
+             const Matrix&               beam_brdf,
+             Numeric                     beam_mu,
+             const Vector&               specular) { x.set(brdf, beam_brdf, beam_mu, specular); },
           "brdf"_a,
           "beam_brdf"_a,
           "beam_mu"_a,
+          "specular"_a = Vector{},
           "Set the reflection in place, for the beam cosine beam_mu (NaN: none); the shapes must be this one's")
       .def_prop_ro(
           "brdf",
@@ -87,6 +93,13 @@ void py_disort(py::module_& m) try {
       .def_prop_ro("beam_mu",
                    &disort::surface_reflection::beam_mu,
                    "The beam cosine of beam_brdf, NaN when computed without a beam\n\n.. :class:`float`")
+      .def_prop_ro(
+          "specular",
+          [](const disort::surface_reflection& x) { return Vector{x.specular()}; },
+          "[n_out] the specular (mirror) part R(mu_out), or empty (a copy)\n\n.. :class:`~pyarts3.arts.Vector`")
+      .def_prop_ro("has_specular",
+                   &disort::surface_reflection::has_specular,
+                   "Whether there is a specular part\n\n.. :class:`bool`")
       .def_prop_ro("modes", &disort::surface_reflection::modes, "The number of Fourier modes, NBRDF\n\n.. :class:`int`")
       .def_prop_ro("directions",
                    &disort::surface_reflection::directions,
@@ -96,11 +109,11 @@ void py_disort(py::module_& m) try {
                    "The number of downward streams reflected from, N\n\n.. :class:`int`");
   dsr.doc() = R"(A surface's reflection into upward directions, in DISORT's Fourier convention.
 
-Its shapes are those it is constructed with, and its data is set in place
-with ``set``.  On the solver's upward streams it is the solver's surface; at
-user directions it is the reflection the user-angle radiances need there,
-for which ``like`` gives one with the solver surface's modes, streams and
-beam cosine.)";
+Its shapes, and whether there is a specular part, are those it is
+constructed with, and its data is set in place with ``set``.  On the
+solver's upward streams it is the solver's surface; at user directions it is
+the reflection the user-angle radiances need there, for which ``like`` gives
+one with the solver surface's modes, streams, beam cosine and specular part.)";
 
   disort_nm.def(
       "lambertian_fourier_modes",
@@ -949,6 +962,10 @@ supplied as ``[B, 0, 0, 0]``.
                          &DisortSettings::surface_beam_mu,
                          "[nfreq] beam cosine of surface_beam_brdf, NaN where computed without a beam\n\n"
                          ".. :class:`~pyarts3.arts.Vector`");
+  disort_settings.def_rw("surface_specular",
+                         &DisortSettings::surface_specular,
+                         "[nfreq, N] specular part on the streams, or [nfreq, 0]\n\n"
+                         ".. :class:`~pyarts3.arts.Matrix`");
   disort_settings.def_rw(
       "optical_thicknesses", &DisortSettings::optical_thicknesses, ".. :class:`~pyarts3.arts.Matrix`");
   disort_settings.def_rw(

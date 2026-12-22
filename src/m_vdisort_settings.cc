@@ -1,6 +1,7 @@
 #include <array_algo.h>
 #include <arts_omp.h>
 #include <disort-brdf.h>
+#include <horizontal_surface.h>
 #include <legendre.h>
 #include <matpack.h>
 #include <path_point.h>
@@ -14,6 +15,7 @@
 
 #include <algorithm>
 #include <concepts>
+#include <exception>
 #include <functional>
 #include <limits>
 #include <numeric>
@@ -465,6 +467,12 @@ Numeric sun_cosine(const VDisortSettings& vdisort_settings, const Index iv) {
   return mu0 > 0.0 ? mu0 : std::numeric_limits<Numeric>::quiet_NaN();
 }
 
+//! The cosine of the zenith angle of frequency iv's sun, or NaN without a sun above the horizon
+Numeric beam_cosine(const VDisortSettings& vdisort_settings, const Index iv) {
+  return vdisort_settings.solar_source[iv].I() != 0.0 ? sun_cosine(vdisort_settings, iv)
+                                                      : std::numeric_limits<Numeric>::quiet_NaN();
+}
+
 //! Size the surface for NBRDF Fourier modes, with a specular part if specular
 void resize_surface(VDisortSettings& vdisort_settings, const Index NBRDF, const bool specular) {
   const Index nv = vdisort_settings.frequency_count();
@@ -574,6 +582,61 @@ void vdisort_settingsSurfaceLambertian(VDisortSettings&                         
                 iv,
                 vdisort::brdf::lambertian_fourier_modes(albedo[iv], NF, mu, mu, sun_cosine(vdisort_settings, iv)));
 }
+
+void vdisort_settingsSurfaceScatteringModel(VDisortSettings&                   vdisort_settings,
+                                            const PropagationPathPoint&        ray_point,
+                                            const SurfaceField&                surf_field,
+                                            const SurfaceSpectralField&        surf_spectral_field,
+                                            const MapOfSurfaceScatteringModel& surf_models,
+                                            const Index&                       azimuth_quadrature_points) try {
+  ARTS_TIME_REPORT
+
+  const Vector mu      = upward_streams(vdisort_settings);
+  const Vector azimuth = vdisort::brdf::azimuth_samples(azimuth_quadrature_points);
+  const Index  nv      = vdisort_settings.frequency_count();
+  const Index  N       = mu.size();
+
+  const surface_scattering::HorizontalSurface surface(surf_models,
+                                                      surf_field,
+                                                      surf_spectral_field,
+                                                      ray_point.latitude(),
+                                                      ray_point.longitude(),
+                                                      vdisort_settings.freq_grid,
+                                                      mu);
+
+  const Index NBRDF = surface.diffuse() ? vdisort_settings.fourier_mode_dimension : 0;
+  resize_surface(vdisort_settings, NBRDF, surface.specular());
+
+  String error;
+#pragma omp parallel for if (arts_omp_parallel(static_cast<Size>(nv)))
+  for (Index iv = 0; iv < nv; iv++) {
+    try {
+      const Numeric               mu0 = beam_cosine(vdisort_settings, iv);
+      vdisort::surface_reflection reflection(NBRDF, N, N, mu0, surface.specular());
+
+      if (surface.diffuse()) {
+        // From the downward streams and, last, from the sun
+        Vector mu_in(N + (std::isnan(mu0) ? 0 : 1), mu0);
+        mu_in[Range(0, N)] = mu;
+
+        const auto modes =
+            vdisort::brdf::fourier_modes(surface.brdf(vdisort_settings.freq_grid[iv], mu_in, azimuth), NBRDF, mu0);
+        reflection.brdf()      = modes.brdf();
+        reflection.beam_brdf() = modes.beam_brdf();
+      }
+
+      if (surface.specular()) reflection.specular() = surface.specular_reflectance()[iv];
+
+      set_surface(vdisort_settings, iv, reflection);
+    } catch (const std::exception& e) {
+#pragma omp critical
+      if (error.empty()) error = e.what();
+    }
+  }
+
+  if (error.size()) arts::user_error("{}", error);
+}
+ARTS_METHOD_ERROR_CATCH
 
 void vdisort_settingsSurfaceFresnel(VDisortSettings& vdisort_settings,
                                     const Numeric&   refractive_index_real,
@@ -1154,6 +1217,16 @@ Use "ScatteringSpecies" or "None".
     case Lambertian:
       agenda.add("vdisort_settingsNoSurfaceEmission");
       agenda.add("vdisort_settingsSurfaceLambertian", SetWsv{"value", surf_lambertian_value});
+      break;
+    case ThermalSurfaceScatteringModel:
+      agenda.add("ray_pointLowestFromPath");
+      agenda.add("vdisort_settingsSurfaceEmissionByTemperature");
+      agenda.add("vdisort_settingsSurfaceScatteringModel");
+      break;
+    case SurfaceScatteringModel:
+      agenda.add("ray_pointLowestFromPath");
+      agenda.add("vdisort_settingsNoSurfaceEmission");
+      agenda.add("vdisort_settingsSurfaceScatteringModel");
       break;
   }
   vdisort_settings_agenda = std::move(agenda).finalize(false);
