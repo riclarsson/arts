@@ -1,6 +1,6 @@
 #include <arts_constants.h>
-#include <disort-brdf.h>
 #include <disort.h>
+#include <disort_surface.h>
 #include <legendre.h>
 
 #include <cmath>
@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "../reference-data.h"
+#include "../surface-models.h"
 
 namespace {
 void expect_reference(const std::string_view name,
@@ -27,11 +28,22 @@ Vector upward_streams(const Index nquad) {
   return mu;
 }
 
-//! The magnitudes of direction cosines: a surface reflects into the upward directions
-Vector magnitudes(const ConstVectorView& mu) {
-  Vector out{mu};
-  stdr::transform(out, out.begin(), [](const Numeric x) { return std::abs(x); });
-  return out;
+//! The reflection of a surface from the streams into the directions |mu_out|, for the beam cosine mu0
+disort::surface_reflection reflection(const disort_test::model_surface& surface,
+                                      const Index                       number_of_modes,
+                                      const ConstVectorView&            mu_out,
+                                      const ConstVectorView&            streams,
+                                      const Numeric                     mu0) {
+  return disort::fourier_reflection(
+      surface.into(mu_out), disort_test::surface_frequency, number_of_modes, streams, mu0);
+}
+
+//! The same of a Lambertian surface
+disort::surface_reflection lambertian_reflection(const Numeric          albedo,
+                                                 const ConstVectorView& mu_out,
+                                                 const ConstVectorView& streams,
+                                                 const Numeric          mu0) {
+  return reflection(disort_test::model_surface{disort_test::lambertian{albedo}}, 1, mu_out, streams, mu0);
 }
 
 void run_isotropic_case(const disort_test::reference::single_layer_case& test) {
@@ -363,9 +375,8 @@ void run_problem_9_case(const disort_test::reference::general_multilayer_case& t
   }
   if (test.surface_albedo != 0.0) {
     const Numeric mu0 = test.beam == 0.0 ? std::numeric_limits<Numeric>::quiet_NaN() : test.beam_mu;
-    surface           = disort::brdf::lambertian_fourier_modes(test.surface_albedo, 1, streams, streams, mu0);
-    user_surface      = disort::brdf::lambertian_fourier_modes(
-        test.surface_albedo, 1, magnitudes(disort_test::reference::problem_9_user_mu), streams, mu0);
+    surface           = lambertian_reflection(test.surface_albedo, streams, streams, mu0);
+    user_surface = lambertian_reflection(test.surface_albedo, disort_test::reference::problem_9_user_mu, streams, mu0);
   }
 
   const disort::main_data dis(nquad,
@@ -436,21 +447,20 @@ void test_problem_10() {
   up[0]                = band_blackbody_radiance(test.bottom_temperature, test.wavenumber_low, test.wavenumber_high);
   const Vector streams = upward_streams(nquad);
 
-  const disort::main_data dis(
-      nquad,
-      nquad,
-      nquad,
-      AscendingGrid{Vector(test.cumulative_tau)},
-      test.single_scattering_albedo,
-      problem_9_moments(test.phase, nquad),
-      up,
-      down,
-      Vector(6, 0.0),
-      problem_9_source(test),
-      disort::brdf::lambertian_fourier_modes(test.surface_albedo, 1, streams, streams, test.beam_mu),
-      test.beam_mu,
-      test.beam,
-      0.0);
+  const disort::main_data dis(nquad,
+                              nquad,
+                              nquad,
+                              AscendingGrid{Vector(test.cumulative_tau)},
+                              test.single_scattering_albedo,
+                              problem_9_moments(test.phase, nquad),
+                              up,
+                              down,
+                              Vector(6, 0.0),
+                              problem_9_source(test),
+                              lambertian_reflection(test.surface_albedo, streams, streams, test.beam_mu),
+                              test.beam_mu,
+                              test.beam,
+                              0.0);
 
   disort::u_data      quadrature;
   disort::user_u_data formal;
@@ -460,13 +470,12 @@ void test_problem_10() {
   for (const Numeric phi : disort_test::reference::problem_10_azimuth)
     for (const Numeric tau : disort_test::reference::problem_10_output_tau) {
       dis.u(quadrature, tau, phi);
-      dis.u_user(
-          formal,
-          tau,
-          phi,
-          disort_test::reference::problem_10_user_mu,
-          disort::brdf::lambertian_fourier_modes(
-              test.surface_albedo, 1, magnitudes(disort_test::reference::problem_10_user_mu), streams, test.beam_mu));
+      dis.u_user(formal,
+                 tau,
+                 phi,
+                 disort_test::reference::problem_10_user_mu,
+                 lambertian_reflection(
+                     test.surface_albedo, disort_test::reference::problem_10_user_mu, streams, test.beam_mu));
       for (Index angle = 0; angle < nquad; ++angle)
         expect_reference(arts::format("Problem 10 formal/quadrature [{}, {}, {}]", phi, tau, angle),
                          formal.intensities[angle],
@@ -511,11 +520,10 @@ disort::main_data problem_11_atmosphere(const bool subdivided) {
                            std::move(down),
                            Vector(layers, 0.0),
                            Matrix(layers, 0),
-                           disort::brdf::lambertian_fourier_modes(disort_test::reference::problem_11_surface_albedo,
-                                                                  1,
-                                                                  streams,
-                                                                  streams,
-                                                                  disort_test::reference::problem_11_beam_mu),
+                           lambertian_reflection(disort_test::reference::problem_11_surface_albedo,
+                                                 streams,
+                                                 streams,
+                                                 disort_test::reference::problem_11_beam_mu),
                            disort_test::reference::problem_11_beam_mu,
                            disort_test::reference::problem_11_beam / disort_test::reference::problem_11_beam_mu,
                            0.0);
@@ -523,11 +531,10 @@ disort::main_data problem_11_atmosphere(const bool subdivided) {
 
 //! Problem 11's surface reflection into its user directions
 disort::surface_reflection problem_11_user_surface() {
-  return disort::brdf::lambertian_fourier_modes(disort_test::reference::problem_11_surface_albedo,
-                                                1,
-                                                magnitudes(disort_test::reference::problem_11_user_mu),
-                                                upward_streams(disort_test::reference::problem_11_streams),
-                                                disort_test::reference::problem_11_beam_mu);
+  return lambertian_reflection(disort_test::reference::problem_11_surface_albedo,
+                               disort_test::reference::problem_11_user_mu,
+                               upward_streams(disort_test::reference::problem_11_streams),
+                               disort_test::reference::problem_11_beam_mu);
 }
 
 void test_problem_11() {
@@ -578,11 +585,10 @@ disort::main_data problem_12_atmosphere(const bool subdivided) {
                            Matrix(nquad, nquad / 2, 0.0),
                            Vector(layers, std::pow(disort_test::reference::problem_12_asymmetry, nquad)),
                            Matrix(layers, 0),
-                           disort::brdf::lambertian_fourier_modes(disort_test::reference::problem_12_surface_albedo,
-                                                                  1,
-                                                                  streams,
-                                                                  streams,
-                                                                  disort_test::reference::problem_12_beam_mu),
+                           lambertian_reflection(disort_test::reference::problem_12_surface_albedo,
+                                                 streams,
+                                                 streams,
+                                                 disort_test::reference::problem_12_beam_mu),
                            disort_test::reference::problem_12_beam_mu,
                            disort_test::reference::problem_12_beam / disort_test::reference::problem_12_beam_mu,
                            0.0);
@@ -590,11 +596,10 @@ disort::main_data problem_12_atmosphere(const bool subdivided) {
 
 //! Problem 12's surface reflection into its user directions
 disort::surface_reflection problem_12_user_surface() {
-  return disort::brdf::lambertian_fourier_modes(disort_test::reference::problem_12_surface_albedo,
-                                                1,
-                                                magnitudes(disort_test::reference::problem_12_user_mu),
-                                                upward_streams(disort_test::reference::problem_12_streams),
-                                                disort_test::reference::problem_12_beam_mu);
+  return lambertian_reflection(disort_test::reference::problem_12_surface_albedo,
+                               disort_test::reference::problem_12_user_mu,
+                               upward_streams(disort_test::reference::problem_12_streams),
+                               disort_test::reference::problem_12_beam_mu);
 }
 
 void test_problem_12() {
@@ -653,7 +658,7 @@ void test_problem_13_boundary_limits() {
       Matrix(1, problem_13_streams / 2, 0.0),
       Vector{0.0},
       Matrix(1, 0),
-      disort::brdf::lambertian_fourier_modes(problem_13_surface_albedo, 1, streams, streams, problem_13_beam_mu),
+      lambertian_reflection(problem_13_surface_albedo, streams, streams, problem_13_beam_mu),
       problem_13_beam_mu,
       problem_13_beam,
       0.0);
@@ -682,21 +687,20 @@ void test_problem_13() {
       for (Index moment = 0; moment <= problem_13_streams; ++moment)
         moments[layer, moment] = std::pow(problem_13_asymmetry, moment);
     const Vector            streams = upward_streams(problem_13_streams);
-    const disort::main_data dis(
-        problem_13_streams,
-        problem_13_streams,
-        1,
-        AscendingGrid{test.cumulative_tau},
-        test.single_scattering_albedo,
-        std::move(moments),
-        Matrix(1, problem_13_streams / 2, 0.0),
-        Matrix(1, problem_13_streams / 2, 0.0),
-        Vector(layers, std::pow(problem_13_asymmetry, problem_13_streams)),
-        Matrix(layers, 0),
-        disort::brdf::lambertian_fourier_modes(problem_13_surface_albedo, 1, streams, streams, problem_13_beam_mu),
-        problem_13_beam_mu,
-        problem_13_beam,
-        0.0);
+    const disort::main_data dis(problem_13_streams,
+                                problem_13_streams,
+                                1,
+                                AscendingGrid{test.cumulative_tau},
+                                test.single_scattering_albedo,
+                                std::move(moments),
+                                Matrix(1, problem_13_streams / 2, 0.0),
+                                Matrix(1, problem_13_streams / 2, 0.0),
+                                Vector(layers, std::pow(problem_13_asymmetry, problem_13_streams)),
+                                Matrix(layers, 0),
+                                lambertian_reflection(problem_13_surface_albedo, streams, streams, problem_13_beam_mu),
+                                problem_13_beam_mu,
+                                problem_13_beam,
+                                0.0);
 
     disort::flux_data flux;
     const Numeric     incident_flux = problem_13_beam * problem_13_beam_mu;
@@ -709,66 +713,60 @@ void test_problem_13() {
   }
 }
 
-void test_raw_brdfs_and_fourier_helper() {
+void test_surface_reflection() {
+  // DISORT 4's reference values of the kernels, at 30 degrees incidence
   constexpr Numeric mu0 = 0.8660254037844386;
-  using namespace disort::brdf;
-  expect_reference("Hapke raw BRDF", mu0 * Hapke{}(0.1, mu0, 0.0), 0.0519252, 2e-5);
-  expect_reference("Cox-Munk raw BRDF", mu0 * CoxMunk{}(0.5, mu0, Constant::pi / 4.0), 0.00374155, 2e-5);
-  expect_reference("RPV raw BRDF", mu0 * RPV{}(0.2, mu0, Constant::pi), 0.0668223, 2e-5);
-  expect_reference("Ross-Li raw BRDF", mu0 * RossLi{}(0.5, mu0, Constant::pi / 2.0), 0.0660729, 2e-5);
+  using namespace surface_scattering;
+  using disort_test::model_surface;
+  const model_surface hapke{HapkeBRDF{}}, rpv{RPVBRDF{}}, ross_li{RossLiBRDF{}};
+  const model_surface cox_munk{CoxMunkBRDF{.wind_speed = 12.0, .refractive_index = 1.34, .shadowing = false}};
+  expect_reference("Hapke BRDF", mu0 * hapke.brdf(0.1, mu0, 0.0), 0.0519252, 2e-5);
+  expect_reference("Cox-Munk BRDF", mu0 * cox_munk.brdf(0.5, mu0, Constant::pi / 4.0), 0.00374155, 2e-5);
+  expect_reference("RPV BRDF", mu0 * rpv.brdf(0.2, mu0, Constant::pi), 0.0668223, 2e-5);
+  expect_reference("Ross-Li BRDF", mu0 * ross_li.brdf(0.5, mu0, Constant::pi / 2.0), 0.0660729, 2e-5);
 
-  constexpr Numeric reflectance = 0.37;
-  constexpr Numeric beam_mu     = 0.6;
-  const Vector      outgoing{0.2, 0.8};
-  const Vector      incoming{-0.3, -0.9};
-  const auto        modes = fourier_modes(
-      [](Numeric, Numeric, Numeric) { return reflectance * Constant::inv_pi; }, 4, outgoing, incoming, beam_mu, 32);
-  for (Index mode = 0; mode < 4; ++mode)
+  // A Lambertian surface reflects its albedo in mode 0 and nothing in the others, also as a part of another surface
+  constexpr Numeric   reflectance = 0.37, fraction = 0.3;
+  constexpr Numeric   beam_mu = 0.6;
+  const Vector        outgoing{0.2, 0.8};
+  const Vector        incoming{0.3, 0.9};
+  const model_surface mixture{RPVBRDF{}, 1.0 - fraction, disort_test::lambertian{reflectance}, fraction};
+  const auto lambert = reflection(model_surface{disort_test::lambertian{reflectance}}, 4, outgoing, incoming, beam_mu);
+  const auto pure    = reflection(rpv, 4, outgoing, incoming, beam_mu);
+  const auto mixed   = reflection(mixture, 4, outgoing, incoming, beam_mu);
+  for (Index mode = 0; mode < 4; ++mode) {
+    const Numeric expected = mode == 0 ? reflectance : 0.0;
     for (Index i = 0; i < 2; ++i) {
-      for (Index j = 0; j < 2; ++j)
-        expect_reference(arts::format("constant BRDF Fourier mode {}", mode),
-                         modes.brdf()[mode, i, j],
-                         mode == 0 ? reflectance : 0.0,
+      for (Index j = 0; j < 2; ++j) {
+        expect_reference(arts::format("Lambertian Fourier mode {}", mode), lambert.brdf()[mode, i, j], expected, 2e-13);
+        expect_reference(arts::format("mixed Fourier mode {}", mode),
+                         mixed.brdf()[mode, i, j],
+                         (1.0 - fraction) * pure.brdf()[mode, i, j] + fraction * expected,
                          2e-13);
-      expect_reference(arts::format("constant BRDF beam Fourier mode {}", mode),
-                       modes.beam_brdf()[mode, i],
-                       mode == 0 ? reflectance : 0.0,
+      }
+      expect_reference(
+          arts::format("Lambertian beam Fourier mode {}", mode), lambert.beam_brdf()[mode, i], expected, 2e-13);
+      expect_reference(arts::format("mixed beam Fourier mode {}", mode),
+                       mixed.beam_brdf()[mode, i],
+                       (1.0 - fraction) * pure.beam_brdf()[mode, i] + fraction * expected,
                        2e-13);
     }
-
-  constexpr Numeric cox_fraction = 0.02;
-  const auto        combined =
-      cox_munk_lambertian_fourier_modes(cox_fraction, reflectance, 5.0, 1.34, true, 4, outgoing, incoming, beam_mu, 32);
-  const auto cox     = fourier_modes(CoxMunk{5.0, 1.34, true}, 4, outgoing, incoming, beam_mu, 32);
-  const auto lambert = lambertian_fourier_modes(reflectance, 4, outgoing, incoming, beam_mu);
-  for (Index mode = 0; mode < 4; ++mode)
-    for (Index i = 0; i < 2; ++i) {
-      for (Index j = 0; j < 2; ++j)
-        expect_reference(arts::format("combined scalar BRDF mode {}", mode),
-                         combined.brdf()[mode, i, j],
-                         cox_fraction * cox.brdf()[mode, i, j] + (1.0 - cox_fraction) * lambert.brdf()[mode, i, j],
-                         2e-13);
-      expect_reference(arts::format("combined scalar BRDF beam mode {}", mode),
-                       combined.beam_brdf()[mode, i],
-                       cox_fraction * cox.beam_brdf()[mode, i] + (1.0 - cox_fraction) * lambert.beam_brdf()[mode, i],
-                       2e-13);
-    }
+  }
 }
 
-disort::brdf::RawFunction problem_14_raw(const disort_test::reference::brdf_type type) {
+disort_test::model_surface problem_14_surface(const disort_test::reference::brdf_type type,
+                                              const bool                              shadowing = false) {
   using enum disort_test::reference::brdf_type;
+  using namespace surface_scattering;
+  using disort_test::model_surface;
   switch (type) {
-    case hapke:    return disort::brdf::Hapke{};
-    case cox_munk: return disort::brdf::CoxMunk{};
-    case rpv:      return disort::brdf::RPV{};
-    case ross_li:  return disort::brdf::RossLi{};
+    case hapke: return model_surface{HapkeBRDF{}};
+    case cox_munk:
+      return model_surface{CoxMunkBRDF{.wind_speed = 12.0, .refractive_index = 1.34, .shadowing = shadowing}};
+    case rpv:     return model_surface{RPVBRDF{}};
+    case ross_li: return model_surface{RossLiBRDF{}};
   }
   std::unreachable();
-}
-
-disort::brdf::RawFunction problem_15_raw(const disort_test::reference::brdf_type type) {
-  if (type == disort_test::reference::brdf_type::cox_munk) return disort::brdf::CoxMunk{.shadowing = true};
-  return problem_14_raw(type);
 }
 
 void test_problem_14() {
@@ -777,13 +775,14 @@ void test_problem_14() {
   constexpr Numeric transparent_scattering = 1e-8;
 
   for (const auto& test : problem_14) {
-    const auto raw = problem_14_raw(test.type);
+    const auto surface = problem_14_surface(test.type);
     for (Index azimuth = 0; azimuth < 3; ++azimuth)
       for (Index angle = 0; angle < 4; ++angle)
-        expect_reference(arts::format("{} raw radiance [{}, {}]", test.name, azimuth, angle),
-                         problem_14_beam_mu * raw(problem_14_user_mu[angle], problem_14_beam_mu, test.azimuth[azimuth]),
-                         test.radiance[azimuth, angle],
-                         2e-5);
+        expect_reference(
+            arts::format("{} raw radiance [{}, {}]", test.name, azimuth, angle),
+            problem_14_beam_mu * surface.brdf(problem_14_user_mu[angle], problem_14_beam_mu, test.azimuth[azimuth]),
+            test.radiance[azimuth, angle],
+            2e-5);
 
     Matrix moments(1, problem_14_streams + 1, 0.0);
     moments[0, 0] = 1.0;
@@ -797,20 +796,17 @@ void test_problem_14() {
                                 Matrix(problem_14_streams, problem_14_streams / 2, 0.0),
                                 Vector{0.0},
                                 Matrix(1, 0),
-                                disort::brdf::fourier_modes(raw,
-                                                            problem_14_streams,
-                                                            upward_streams(problem_14_streams),
-                                                            upward_streams(problem_14_streams),
-                                                            problem_14_beam_mu),
+                                reflection(surface,
+                                           problem_14_streams,
+                                           upward_streams(problem_14_streams),
+                                           upward_streams(problem_14_streams),
+                                           problem_14_beam_mu),
                                 problem_14_beam_mu,
                                 problem_14_beam,
                                 0.0);
 
-    const auto          user_surface = disort::brdf::fourier_modes(raw,
-                                                                   problem_14_streams,
-                                                                   magnitudes(problem_14_user_mu),
-                                                                   upward_streams(problem_14_streams),
-                                                                   problem_14_beam_mu);
+    const auto user_surface = reflection(
+        surface, problem_14_streams, problem_14_user_mu, upward_streams(problem_14_streams), problem_14_beam_mu);
     disort::user_u_data user;
     for (Index azimuth = 0; azimuth < 3; ++azimuth) {
       dis.u_user(user, 0.0, test.azimuth[azimuth], problem_14_user_mu, user_surface);
@@ -840,7 +836,7 @@ void test_problem_15() {
   moments[1]    = kokhanovsky_aerosol_moments[Range{0, problem_15_moment_count}];
 
   for (const auto& test : problem_15) {
-    const auto              raw = problem_15_raw(test.type);
+    const auto              surface = problem_14_surface(test.type, true);
     const disort::main_data dis(problem_15_streams,
                                 problem_15_streams,
                                 problem_15_streams,
@@ -851,20 +847,17 @@ void test_problem_15() {
                                 Matrix(problem_15_streams, problem_15_streams / 2, 0.0),
                                 Vector{0.0, kokhanovsky_aerosol_moments[problem_15_streams]},
                                 Matrix(2, 0),
-                                disort::brdf::fourier_modes(raw,
-                                                            problem_15_streams,
-                                                            upward_streams(problem_15_streams),
-                                                            upward_streams(problem_15_streams),
-                                                            problem_15_beam_mu),
+                                reflection(surface,
+                                           problem_15_streams,
+                                           upward_streams(problem_15_streams),
+                                           upward_streams(problem_15_streams),
+                                           problem_15_beam_mu),
                                 problem_15_beam_mu,
                                 problem_15_beam,
                                 0.0);
 
-    const auto          user_surface = disort::brdf::fourier_modes(raw,
-                                                                   problem_15_streams,
-                                                                   magnitudes(problem_15_user_mu),
-                                                                   upward_streams(problem_15_streams),
-                                                                   problem_15_beam_mu);
+    const auto user_surface = reflection(
+        surface, problem_15_streams, problem_15_user_mu, upward_streams(problem_15_streams), problem_15_beam_mu);
     disort::user_u_data user;
     disort::tms_data    tms;
     Vector              ims;
@@ -964,7 +957,7 @@ int main() try {
   test_problem_12();
   test_problem_13_boundary_limits();
   test_problem_13();
-  test_raw_brdfs_and_fourier_helper();
+  test_surface_reflection();
   test_problem_14();
   test_problem_15();
   test_problem_17();

@@ -1,14 +1,14 @@
 #include <arts_constants.h>
 #include <legendre.h>
 #include <rtepack_multitype.h>
-#include <vdisort-brdf.h>
 #include <vdisort.h>
+#include <vdisort_surface.h>
 
 #include <cmath>
 #include <iostream>
 #include <limits>
 
-#include "disort-brdf.h"
+#include "../surface-models.h"
 #include "disort.h"
 #include "test-adapter.h"
 
@@ -806,51 +806,74 @@ void test_spectral_phase_matrix_split() try {
   throw std::runtime_error(arts::format("Error in test-spectral-phase-matrix-split:\n{}", e.what()));
 }
 
-void test_combined_surface_models() try {
-  constexpr Numeric lambertian_albedo = 0.8;
-  constexpr Numeric fresnel_fraction  = 0.02;
-  constexpr Numeric no_beam           = std::numeric_limits<Numeric>::quiet_NaN();
-  const Vector      outgoing{0.2, 0.7};
-  const Vector      incoming{0.2, 0.7};
+/* The Fresnel reflection matrix of a surface of index n under a medium of index
+   1 at the incidence cosine mu, from the amplitudes of the two polarizations:
+   Rv = (n^2 mu - s) / (n^2 mu + s), Rh = (mu - s) / (mu + s), s^2 = n^2 - 1 + mu^2. */
+rtepack::muelmat fresnel_matrix(const Complex n, const Numeric mu) {
+  const Complex s = std::sqrt(n * n - 1.0 + mu * mu), Rv = (n * n * mu - s) / (n * n * mu + s),
+                Rh = (mu - s) / (mu + s);
+  const Numeric rv = std::norm(Rv), rh = std::norm(Rh);
+  const Complex c = Rv * std::conj(Rh);
 
-  const auto lambert = vdisort::brdf::lambertian_fourier_modes(lambertian_albedo, 3, outgoing, incoming, no_beam);
-  for (Index mode = 0; mode < 3; ++mode)
-    for (Index i = 0; i < 2; ++i)
-      for (Index j = 0; j < 2; ++j)
-        for (Index so = 0; so < vdisort::stokes_dimension; ++so)
-          for (Index si = 0; si < vdisort::stokes_dimension; ++si)
-            expect_close(lambert.brdf()[vdisort::cosine_mode, mode, i, j][so, si],
-                         mode == 0 and so == 0 and si == 0 ? 2.0 * lambertian_albedo * Constant::inv_pi : 0.0,
-                         "depolarizing Lambertian mode");
+  rtepack::muelmat R{0.0};
+  R[0, 0] = R[1, 1] = 0.5 * (rv + rh);
+  R[0, 1] = R[1, 0] = 0.5 * (rv - rh);
+  R[2, 2] = R[3, 3] = c.real();
+  R[3, 2]           = c.imag();
+  R[2, 3]           = -c.imag();
+  return R;
+}
+
+void test_combined_surface_models() try {
+  using disort_test::model_surface;
+  constexpr Numeric             lambertian_albedo = 0.8;
+  constexpr Numeric             fresnel_fraction  = 0.02;
+  constexpr Numeric             no_beam           = std::numeric_limits<Numeric>::quiet_NaN();
+  const Complex                 index{1.5, 0.1};
+  const Vector                  outgoing{0.2, 0.7};
+  const Vector                  incoming{0.2, 0.7};
+  const disort_test::lambertian lambertian{lambertian_albedo};
+
+  const auto reflection = [&](const model_surface& surface, const Index modes, const Numeric mu0) {
+    return vdisort::fourier_reflection(surface.into(outgoing), disort_test::surface_frequency, modes, incoming, mu0);
+  };
+
+  // A Lambertian surface reflects 2 A / pi of the intensity in mode 0 of the cosine system, and nothing else
+  const auto expect_lambertian = [&](const vdisort::surface_reflection& surface, const Numeric albedo) {
+    for (Index alpha = 0; alpha < 2; ++alpha)
+      for (Index mode = 0; mode < 3; ++mode)
+        for (Index i = 0; i < 2; ++i)
+          for (Index j = 0; j < 2; ++j)
+            for (Index so = 0; so < vdisort::stokes_dimension; ++so)
+              for (Index si = 0; si < vdisort::stokes_dimension; ++si)
+                expect_close(surface.brdf()[alpha, mode, i, j][so, si],
+                             alpha == vdisort::cosine_mode and mode == 0 and so == 0 and si == 0
+                                 ? 2.0 * albedo * Constant::inv_pi
+                                 : 0.0,
+                             "depolarizing Lambertian mode");
+  };
+  const auto lambert = reflection(model_surface{lambertian}, 3, no_beam);
+  expect_lambertian(lambert, lambertian_albedo);
   if (lambert.has_specular()) arts::user_error("A Lambertian surface has no specular part");
 
-  const auto fresnel  = vdisort::brdf::fresnel_fourier_modes(1.5, 3, outgoing, incoming, no_beam);
-  const auto combined = vdisort::brdf::fresnel_lambertian_fourier_modes(
-      fresnel_fraction, lambertian_albedo, 1.5, 3, outgoing, incoming, no_beam);
-  for (Index mode = 0; mode < 3; ++mode)
-    for (Index alpha = 0; alpha < 2; ++alpha)
-      for (Index i = 0; i < 2; ++i)
-        for (Index j = 0; j < 2; ++j)
-          for (Index so = 0; so < vdisort::stokes_dimension; ++so)
-            for (Index si = 0; si < vdisort::stokes_dimension; ++si)
-              expect_close(combined.brdf()[alpha, mode, i, j][so, si],
-                           fresnel_fraction * fresnel.brdf()[alpha, mode, i, j][so, si] +
-                               (1.0 - fresnel_fraction) * lambert.brdf()[alpha, mode, i, j][so, si],
-                           "Fresnel/Lambertian mixture");
-  // The Fresnel part is specular: the weighted Fresnel matrix, and no kernel
+  // The Fresnel part of a surface is specular: the weighted Fresnel matrix, and no kernel
+  const auto combined = reflection(
+      model_surface{disort_test::fresnel{index}, fresnel_fraction, lambertian, 1.0 - fresnel_fraction}, 3, no_beam);
+  expect_lambertian(combined, (1.0 - fresnel_fraction) * lambertian_albedo);
   for (Index i = 0; i < 2; ++i) {
-    const auto F = vdisort::brdf::Fresnel{Complex{1.5, 0.0}}(outgoing[i]);
+    const auto F = fresnel_matrix(index, outgoing[i]);
     for (Index so = 0; so < vdisort::stokes_dimension; ++so)
       for (Index si = 0; si < vdisort::stokes_dimension; ++si)
         expect_close(combined.specular()[i][so, si], fresnel_fraction * F[so, si], "Fresnel/Lambertian specular part");
   }
 
-  constexpr Numeric cox_fraction = 0.35;
-  constexpr Numeric beam_mu      = 0.4;
-  const auto        cox   = vdisort::brdf::cox_munk_fourier_modes(5.0, 1.34, true, 2, outgoing, incoming, beam_mu, 24);
-  const auto        rough = vdisort::brdf::cox_munk_lambertian_fourier_modes(
-      cox_fraction, lambertian_albedo, 5.0, 1.34, true, 2, outgoing, incoming, beam_mu, 24);
-  const auto lambert_beam = vdisort::brdf::lambertian_fourier_modes(lambertian_albedo, 2, outgoing, incoming, beam_mu);
+  // The modes are linear in the surface, also from the beam
+  constexpr Numeric                     cox_fraction = 0.35;
+  constexpr Numeric                     beam_mu      = 0.4;
+  const surface_scattering::CoxMunkBRDF cox_munk{.wind_speed = 5.0, .refractive_index = 1.34, .shadowing = true};
+  const auto                            cox = reflection(model_surface{cox_munk}, 2, beam_mu);
+  const auto rough = reflection(model_surface{cox_munk, cox_fraction, lambertian, 1.0 - cox_fraction}, 2, beam_mu);
+  const auto lambert_beam = reflection(model_surface{lambertian}, 2, beam_mu);
   for (Index mode = 0; mode < 2; ++mode)
     for (Index alpha = 0; alpha < 2; ++alpha)
       for (Index i = 0; i < 2; ++i)
@@ -862,28 +885,6 @@ void test_combined_surface_models() try {
                          "Cox-Munk/Lambertian beam mixture");
 } catch (std::exception& e) {
   throw std::runtime_error(arts::format("Error in test-combined-surface-models:\n{}", e.what()));
-}
-
-void test_scalar_and_polarized_cox_munk_overlap() try {
-  for (const Complex refractive_index : {Complex{1.34, 0.0}, Complex{0.75, 0.0}, Complex{1.34, 0.08}})
-    for (const bool shadowing : {false, true})
-      for (const Numeric outgoing_mu : {0.15, 0.5, 0.9})
-        for (const Numeric incoming_mu : {0.2, 0.65})
-          for (const Numeric azimuth : {0.0, 0.7, 2.4}) {
-            const disort::brdf::CoxMunk scalar{
-                .wind_speed = 7.0, .refractive_index = refractive_index, .shadowing = shadowing};
-            const vdisort::brdf::CoxMunk polarized{
-                .wind_speed = 7.0, .refractive_index = refractive_index, .shadowing = shadowing};
-            expect_close(polarized(outgoing_mu, incoming_mu, azimuth)[0, 0],
-                         scalar(outgoing_mu, incoming_mu, azimuth),
-                         "scalar/polarized Cox-Munk M00 overlap");
-          }
-
-  const auto absorbing_fresnel = vdisort::brdf::Fresnel{Complex{1.5, 0.1}}(0.5);
-  if (std::abs(absorbing_fresnel[2, 3]) <= 1.0e-12)
-    arts::user_error("A complex refractive index produced no Fresnel U/V phase coupling");
-} catch (std::exception& e) {
-  throw std::runtime_error(arts::format("Error in test-scalar-and-polarized-cox-munk-overlap:\n{}", e.what()));
 }
 
 void test_delta_m_preprocessing() try {
@@ -933,55 +934,6 @@ void test_delta_m_preprocessing() try {
   throw std::runtime_error(arts::format("Error in test-delta-m-preprocessing:\n{}", e.what()));
 }
 
-void test_depolarizing_surface_catalogue() try {
-  constexpr Index   modes    = 3;
-  constexpr Index   nazimuth = 64;
-  constexpr Numeric beam_mu  = 0.45;
-  const Vector      outgoing{0.2, 0.7};
-  const Vector      incoming{0.3, 0.8};
-
-  const auto compare = [&](const vdisort::brdf::ScalarRawFunction& raw,
-                           const vdisort::surface_reflection&      named,
-                           const std::string_view                  name) {
-    const auto generic = vdisort::brdf::depolarizing_fourier_modes(raw, modes, outgoing, incoming, beam_mu, nazimuth);
-    for (Index mode = 0; mode < modes; ++mode)
-      for (Index alpha = 0; alpha < 2; ++alpha)
-        for (Index out = 0; out < 2; ++out)
-          for (Index row = 0; row < vdisort::stokes_dimension; ++row)
-            for (Index column = 0; column < vdisort::stokes_dimension; ++column) {
-              for (Index in = 0; in < 2; ++in)
-                expect_close(named.brdf()[alpha, mode, out, in][row, column],
-                             generic.brdf()[alpha, mode, out, in][row, column],
-                             name);
-              expect_close(named.beam_brdf()[alpha, mode, out][row, column],
-                           generic.beam_brdf()[alpha, mode, out][row, column],
-                           name);
-            }
-  };
-
-  const disort::brdf::Hapke hapke;
-  expect_close(hapke(0.4, 0.7, 0.3), disort_common::hapke_brdf(0.4, 0.7, 0.3, 1.0, 0.06, 0.6), "shared Hapke kernel");
-  compare(hapke,
-          vdisort::brdf::hapke_fourier_modes(1.0, 0.06, 0.6, modes, outgoing, incoming, beam_mu, nazimuth),
-          "depolarizing Hapke embedding");
-  const disort::brdf::RPV rpv;
-  expect_close(
-      rpv(0.4, 0.7, 0.3), disort_common::rpv_brdf(0.4, 0.7, 0.3, 0.027, 0.647, -0.169, 0.1), "shared RPV kernel");
-  compare(rpv,
-          vdisort::brdf::rpv_fourier_modes(0.027, 0.647, -0.169, 0.1, modes, outgoing, incoming, beam_mu, nazimuth),
-          "depolarizing RPV embedding");
-  const disort::brdf::RossLi ross_li;
-  expect_close(ross_li(0.4, 0.7, 0.3),
-               disort_common::ross_li_brdf(0.4, 0.7, 0.3, 0.091, 0.02, 0.01, 1.5 * Constant::pi / 180.0),
-               "shared Ross-Li kernel");
-  compare(ross_li,
-          vdisort::brdf::ross_li_fourier_modes(
-              0.091, 0.02, 0.01, 1.5 * Constant::pi / 180.0, modes, outgoing, incoming, beam_mu, nazimuth),
-          "depolarizing Ross-Li embedding");
-} catch (std::exception& e) {
-  throw std::runtime_error(arts::format("Error in test-depolarizing-surface-catalogue:\n{}", e.what()));
-}
-
 void test_eigenvalue_direction_check() try {
   constexpr Index nquad = 2;
   Tensor7         phase(2, 1, 1, nquad, nquad, 4, 4, 0.0);
@@ -1007,8 +959,7 @@ void test_eigenvalue_direction_check() try {
    upward radiance at the top of every stream mu and azimuth phi must be the
    attenuated mirror image of the downward one there,
      I_up(0, mu, phi) = exp(-2 tau / mu) R(mu) I_down(0, mu, phi),
-   with R the Fresnel matrix (vdisort::brdf::Fresnel).  The old Fresnel
-   kernel left the sine system unreflected, which this detects. */
+   with R the Fresnel matrix (fresnel_matrix). */
 void test_specular_reflection_both_systems() try {
   constexpr Index   nquad = 8, n = nquad / 2, modes = 2;
   constexpr Numeric depth = 0.3;
@@ -1025,17 +976,21 @@ void test_specular_reflection_both_systems() try {
         down[system, 1, i, s] = g * std::array{0.4, -0.1, 0.15, 0.03}[s];
       }
     }
-    auto         model = make_vdisort(nquad,
-                                      AscendingGrid{depth},
-                                      Vector{0.0},
-                                      std::move(phase),
-                                      std::move(up),
-                                      std::move(down),
-                                      {},
-                                      Vector(4, 0.0),
-                                      {},
-                                      vdisort::brdf::fresnel_fourier_modes(
-                                          index, modes, streams, streams, std::numeric_limits<Numeric>::quiet_NaN()));
+    auto model =
+        make_vdisort(nquad,
+                     AscendingGrid{depth},
+                     Vector{0.0},
+                     std::move(phase),
+                     std::move(up),
+                     std::move(down),
+                     {},
+                     Vector(4, 0.0),
+                     {},
+                     vdisort::fourier_reflection(disort_test::model_surface{disort_test::fresnel{index}}.into(streams),
+                                                 disort_test::surface_frequency,
+                                                 modes,
+                                                 streams,
+                                                 std::numeric_limits<Numeric>::quiet_NaN()));
     const Vector phi{0.0, 0.7, 2.1, 4.0};
     Tensor4      u(1, phi.size(), nquad, 4);
     model.ungridded_u(u, AscendingGrid{0.0}, phi);
@@ -1044,7 +999,7 @@ void test_specular_reflection_both_systems() try {
       for (Index i = 0; i < n; ++i) {
         const Numeric          mu = model.mu()[i];
         const rtepack::stokvec sky{u[0, k, n + i, 0], u[0, k, n + i, 1], u[0, k, n + i, 2], u[0, k, n + i, 3]};
-        const rtepack::stokvec expected = std::exp(-2.0 * depth / mu) * (vdisort::brdf::Fresnel{index}(mu)*sky);
+        const rtepack::stokvec expected = std::exp(-2.0 * depth / mu) * (fresnel_matrix(index, mu) * sky);
         for (Index s = 0; s < 4; ++s) {
           expect_close(u[0, k, i, s], expected[s], "specular reflection of the sky");
           largest = std::max(largest, std::abs(expected[s]));
@@ -1075,9 +1030,7 @@ int main() try {
   test_combined_matrix_transform();
   test_spectral_phase_matrix_split();
   test_combined_surface_models();
-  test_scalar_and_polarized_cox_munk_overlap();
   test_delta_m_preprocessing();
-  test_depolarizing_surface_catalogue();
   test_eigenvalue_direction_check();
   std::cout << "vdisort tests passed\n";
   return 0;

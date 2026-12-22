@@ -348,13 +348,15 @@ against_rt3("thermal", ws, 0, [0.0], A.polradtran.LambertianSurface(0.0), True, 
 
 ws = workspace([rayleigh(), henyey_greenstein(), mie_drops()])
 sun(ws)
+ws.surf_field["reflectivity"] = 0.3
+ws.surf_models = A.MapOfSurfaceScatteringModel()
+ws.surf_models.add("ground", A.LambertianSurfaceScatterer("reflectivity"))
 ws.vdisort_settings_agendaSetup(
     layer_emission_setting="None",
     scat_setting="ScatteringSpecies",
     space_setting="None",
     sun_setting="Sun",
-    surf_setting="Lambertian",
-    surf_lambertian_value=[0.3] * len(FREQ),
+    surf_setting="SurfaceScatteringModel",
 )
 against_rt3(
     "solar",

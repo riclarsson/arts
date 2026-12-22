@@ -18,10 +18,13 @@ Where the code lives
    * - Concern
      - File(s)
    * - Model bodies
-     - ``src/core/surface_scattering/{lambertian,fresnel,flat_scalar,empirical}.{h,cc}``
+     - ``src/core/surface_scattering/{lambertian,hapke,rpv,ross_li,cox_munk,fresnel,flat_scalar,empirical}.{h,cc}``
    * - Mirror direction, incidence angle, polarization rotation, and the
        tensors of a specular model
      - ``src/core/surface_scattering/specular.{h,cc}``
+   * - Directions about the surface normal, polarization rotation, and the
+       tensors of a diffuse model with a BRDF
+     - ``src/core/surface_scattering/diffuse.{h,cc}``
    * - Lookup of the parameters of a model in the surface fields, and the keys
        of their derivatives
      - ``src/core/surface_scattering/surface_parameter.{h,cc}``
@@ -139,7 +142,9 @@ Adding a new scattering model
    and evaluate them as ``ModelParameter``.  A specular model only has to give
    its reflectance in the plane of incidence, and the derivatives of that, as a
    function of the incidence angle.  ``specular_properties`` turns them to the
-   polarization of the rays and makes the emissivity complementary.  If a
+   polarization of the rays and makes the emissivity complementary.  A diffuse
+   model likewise only has to give its BRDF per steradian and the derivatives of
+   that, and ``diffuse_properties`` does the rest.  If a
    ``spectral_surf_refl`` method offers the same reflectance, both call one
    function.  Add the source to ``CMakeLists.txt``.
 2. Append the type to the ``SurfaceScatteringModel`` ``std::variant`` in
@@ -212,16 +217,20 @@ DISORT and VDISORT
 
 ``HorizontalSurface`` is the surface of the map at a position as the two
 solvers need it, with the normal of horizontal ground.  It tells whether there
-is a diffuse and a specular part.  ``brdf`` samples the BRDF per steradian at
-one frequency, from the solver's streams and the beam into its upward streams
-at a list of azimuths, and ``specular_reflectance`` is the reflection matrix of
-the mirror on the streams.  It converts between the conventions of the models
-and of the solvers (see :doc:`concept.disort`), so neither knows of the other.
+is a diffuse and a specular part, and gives both at one frequency: the BRDF per
+steradian from the solver's streams and the beam into given directions at a list
+of azimuths, and the reflection matrix of the mirror.  It converts between the
+conventions of the models and of the solvers (see :doc:`concept.disort`), so a
+model does not know of the solvers.
 
+``fourier_reflection`` of each solver, in
+``src/core/disort-cpp/{disort,vdisort}_surface.h``, expands this in the Fourier
+modes of that solver.  It is the only way from a surface model into the solvers,
+which have no surfaces of their own.  The workspace methods
 ``disort_settingsSurfaceScatteringModel`` and
-``vdisort_settingsSurfaceScatteringModel`` expand the samples in Fourier modes
-and store them in the settings.  A new model therefore works in both solvers
-without further code.
+``vdisort_settingsSurfaceScatteringModel`` store its result in the settings, and
+``SurfaceReflection.from_surf_models`` gives it to Python.  A new model therefore
+works in both solvers without further code.
 
 Tests
 *****
@@ -241,6 +250,8 @@ Run with ``ctest --test-dir build -R 'tests.core.surf'``.  The layout under
   ``specular_models_two_routes.py``.
 - **Specular models against the reflection of electric fields** on slopes:
   ``specular_reflection_of_fields.py``.
+- **The BRDF models against DISORT 4**, and their Fourier modes in the solvers:
+  ``brdf_models.py``.
 - **Jacobians against perturbed surface fields**, and a retrieval of a
   reflectivity spectrum: ``surface_scattering_model_jacobian.py``.
 - **DISORT and VDISORT against ray tracing** above the same models:

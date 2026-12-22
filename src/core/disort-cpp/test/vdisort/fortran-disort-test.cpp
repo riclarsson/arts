@@ -1,16 +1,17 @@
 #include <arts_constants.h>
-#include <disort-brdf.h>
+#include <disort.h>
 #include <legendre.h>
 #include <rtepack_multitype.h>
 #include <time_report.h>
-#include <vdisort-brdf.h>
 #include <vdisort.h>
+#include <vdisort_surface.h>
 
 #include <cmath>
 #include <iostream>
 #include <limits>
 
 #include "../reference-data.h"
+#include "../surface-models.h"
 #include "test-adapter.h"
 
 namespace {
@@ -548,26 +549,25 @@ Numeric beam_cosine(const Numeric beam, const Numeric mu0) {
   return beam == 0.0 ? std::numeric_limits<Numeric>::quiet_NaN() : mu0;
 }
 
-//! A scalar BRDF's reflection from the downward streams into the directions |mu_out|, for the beam cosine mu0
-vdisort::surface_reflection scalar_surface(const disort::brdf::RawFunction& raw,
-                                           const Index                      number_of_modes,
-                                           const ConstVectorView&           mu_out,
-                                           const ConstVectorView&           streams,
-                                           const Numeric                    mu0) try {
-  Vector abs_mu_out{mu_out};
-  stdr::transform(abs_mu_out, abs_mu_out.begin(), [](const Numeric mu) { return std::abs(mu); });
-  return vdisort::brdf::depolarizing_fourier_modes(raw, number_of_modes, abs_mu_out, streams, mu0, 100);
-} catch (std::exception& e) { throw std::runtime_error(arts::format("Error in scalar_surface:\n{}", e.what())); }
+//! A surface's reflection from the downward streams into the directions |mu_out|, for the beam cosine mu0
+vdisort::surface_reflection reflection(const disort_test::model_surface& surface,
+                                       const Index                       number_of_modes,
+                                       const ConstVectorView&            mu_out,
+                                       const ConstVectorView&            streams,
+                                       const Numeric                     mu0) try {
+  return vdisort::fourier_reflection(
+      surface.into(mu_out), disort_test::surface_frequency, number_of_modes, streams, mu0);
+} catch (std::exception& e) { throw std::runtime_error(arts::format("Error in reflection:\n{}", e.what())); }
 
-//! A scalar BRDF's reflection between nquad streams, for the beam cosine mu0; none without a BRDF
-vdisort::surface_reflection stream_surface(const disort::brdf::RawFunction& raw,
-                                           const Index                      number_of_modes,
-                                           const Index                      nquad,
-                                           const Numeric                    mu0) try {
-  if (not raw) return {};
+//! A surface's reflection between nquad streams, for the beam cosine mu0; none without a surface
+vdisort::surface_reflection stream_reflection(const disort_test::model_surface& surface,
+                                              const Index                       number_of_modes,
+                                              const Index                       nquad,
+                                              const Numeric                     mu0) try {
+  if (not surface) return {};
   const Vector streams = upward_streams(nquad);
-  return scalar_surface(raw, number_of_modes, streams, streams, mu0);
-} catch (std::exception& e) { throw std::runtime_error(arts::format("Error in stream_surface:\n{}", e.what())); }
+  return reflection(surface, number_of_modes, streams, streams, mu0);
+} catch (std::exception& e) { throw std::runtime_error(arts::format("Error in stream_reflection:\n{}", e.what())); }
 
 vdisort::main_data make_problem_6_model(const disort_test::reference::thermal_source_case& test) try {
   constexpr Index nquad   = 16;
@@ -575,18 +575,18 @@ vdisort::main_data make_problem_6_model(const disort_test::reference::thermal_so
   const Index     n       = nquad / 2;
   const Numeric   depth   = test.optical_depth == 0.0 ? 1e-12 : test.optical_depth;
 
-  disort::brdf::RawFunction raw;
-  Index                     nmodes = 1;
+  disort_test::model_surface model;
+  Index                      nmodes = 1;
   if (test.surface == disort_test::reference::surface_type::lambertian) {
-    raw = [albedo = test.lambertian_albedo](Numeric, Numeric, Numeric) { return albedo * Constant::inv_pi; };
+    model = disort_test::model_surface{disort_test::lambertian{test.lambertian_albedo}};
   } else if (test.surface == disort_test::reference::surface_type::hapke) {
-    raw    = disort::brdf::Hapke{.opposition_amplitude     = test.hapke_parameters[0],
-                                 .opposition_width         = test.hapke_parameters[1],
-                                 .single_scattering_albedo = test.hapke_parameters[2]};
+    model  = disort_test::model_surface{surface_scattering::HapkeBRDF{.opposition_amplitude = test.hapke_parameters[0],
+                                                                      .opposition_width     = test.hapke_parameters[1],
+                                                                      .single_scat_albedo   = test.hapke_parameters[2]}};
     nmodes = nquad;
   }
 
-  auto surface = stream_surface(raw, nmodes, nquad, beam_cosine(test.beam, test.beam_mu));
+  auto surface = stream_reflection(model, nmodes, nquad, beam_cosine(test.beam, test.beam_mu));
 
   Tensor7 phase(2, nmodes, 1, nquad, nquad, nstokes, nstokes, 0.0);
   phase[vdisort::cosine_mode, 0, 0, joker, joker, 0, 0] = 1.0;
@@ -686,13 +686,14 @@ vdisort::main_data make_problem_7_model(const disort_test::reference::scattering
   for (Index i = 0; i < nquad; ++i)
     beam_phase[vdisort::cosine_mode, 0, 0, i, 0, 0] = scalar_phase_mode(moments, 0, quadrature_mu[i], -mu0);
 
-  disort::brdf::RawFunction raw;
+  disort_test::model_surface model;
   if (test.surface == disort_test::reference::surface_type::lambertian) {
-    raw = [albedo = test.lambertian_albedo](Numeric, Numeric, Numeric) { return albedo * Constant::inv_pi; };
+    model = disort_test::model_surface{disort_test::lambertian{test.lambertian_albedo}};
   } else if (test.surface == disort_test::reference::surface_type::hapke) {
-    raw = disort::brdf::Hapke{.opposition_amplitude = 1.0, .opposition_width = 0.06, .single_scattering_albedo = 0.6};
+    model = disort_test::model_surface{surface_scattering::HapkeBRDF{
+        .opposition_amplitude = 1.0, .opposition_width = 0.06, .single_scat_albedo = 0.6}};
   }
-  auto surface = stream_surface(raw, nmodes, nquad, beam_cosine(test.beam, mu0));
+  auto surface = stream_reflection(model, nmodes, nquad, beam_cosine(test.beam, mu0));
 
   Tensor4       up(2, nmodes, n, nstokes, 0.0), down(2, nmodes, n, nstokes, 0.0);
   const Numeric top_boundary_planck =
@@ -920,13 +921,12 @@ problem_9_model make_problem_9_model(const disort_test::reference::general_multi
       band_blackbody_radiance(test.bottom_temperature, test.wavenumber_low, test.wavenumber_high);
   up[vdisort::cosine_mode, 0, joker, 0] = bottom_planck;
 
-  disort::brdf::RawFunction lambert;
-  if (test.surface_albedo != 0.0)
-    lambert = [albedo = test.surface_albedo](Numeric, Numeric, Numeric) { return albedo * Constant::inv_pi; };
+  disort_test::model_surface lambert;
+  if (test.surface_albedo != 0.0) lambert = disort_test::model_surface{disort_test::lambertian{test.surface_albedo}};
   const Numeric               surface_mu0 = beam_cosine(test.beam, test.beam_mu);
-  vdisort::surface_reflection surface     = stream_surface(lambert, 1, nquad, surface_mu0);
+  vdisort::surface_reflection surface     = stream_reflection(lambert, 1, nquad, surface_mu0);
   vdisort::surface_reflection user_surface;
-  if (lambert) user_surface = scalar_surface(lambert, 1, user_mu, upward_streams(nquad), surface_mu0);
+  if (lambert) user_surface = reflection(lambert, 1, user_mu, upward_streams(nquad), surface_mu0);
 
   Tensor3 source;
   if (test.interface_temperature.empty()) {
@@ -1084,9 +1084,7 @@ problem_9_model make_problem_11_model(const bool subdivided) try {
   Tensor4 up(2, nmodes, n, nstokes, 0.0), down(2, nmodes, n, nstokes, 0.0);
   down[vdisort::cosine_mode, 0, joker, 0] = disort_test::reference::problem_11_top_isotropic;
 
-  const disort::brdf::RawFunction lambert = [](Numeric, Numeric, Numeric) {
-    return disort_test::reference::problem_11_surface_albedo * Constant::inv_pi;
-  };
+  const disort_test::model_surface lambert{disort_test::lambertian{disort_test::reference::problem_11_surface_albedo}};
 
   auto solver = vdisort_test::make_solver(
       nquad,
@@ -1098,7 +1096,7 @@ problem_9_model make_problem_11_model(const bool subdivided) try {
       std::move(up),
       std::move(down),
       Tensor3(nlayers, 0, nstokes),
-      stream_surface(lambert, nmodes, nquad, disort_test::reference::problem_11_beam_mu),
+      stream_reflection(lambert, nmodes, nquad, disort_test::reference::problem_11_beam_mu),
       disort_test::reference::problem_11_beam_mu,
       Vector{disort_test::reference::problem_11_beam / disort_test::reference::problem_11_beam_mu, 0.0, 0.0, 0.0},
       0.0,
@@ -1106,11 +1104,11 @@ problem_9_model make_problem_11_model(const bool subdivided) try {
   return {.solver          = std::move(solver),
           .user_phase      = std::move(user_phase),
           .user_beam_phase = std::move(user_beam_phase),
-          .user_surface    = scalar_surface(lambert,
-                                            nmodes,
-                                            disort_test::reference::problem_11_user_mu,
-                                            upward_streams(nquad),
-                                            disort_test::reference::problem_11_beam_mu)};
+          .user_surface    = reflection(lambert,
+                                        nmodes,
+                                        disort_test::reference::problem_11_user_mu,
+                                        upward_streams(nquad),
+                                        disort_test::reference::problem_11_beam_mu)};
 } catch (std::exception& e) { throw std::runtime_error(arts::format("Error in make_problem_11_model:\n{}", e.what())); }
 
 void test_problem_11() try {
@@ -1216,10 +1214,8 @@ scalar_vdisort_model make_problem_12_model(const bool subdivided) try {
       }
     }
 
-  Tensor4                         up(2, nmodes, n, nstokes, 0.0), down(2, nmodes, n, nstokes, 0.0);
-  const disort::brdf::RawFunction lambert = [](Numeric, Numeric, Numeric) {
-    return disort_test::reference::problem_12_surface_albedo * Constant::inv_pi;
-  };
+  Tensor4                          up(2, nmodes, n, nstokes, 0.0), down(2, nmodes, n, nstokes, 0.0);
+  const disort_test::model_surface lambert{disort_test::lambertian{disort_test::reference::problem_12_surface_albedo}};
   Vector cumulative_tau = subdivided ? Vector(disort_test::reference::problem_12_subdivided_tau)
                                      : Vector{disort_test::reference::problem_12_output_tau.back()};
   stdr::transform(cumulative_tau, cumulative_tau.begin(), [optical_depth_scale](const Numeric tau) {
@@ -1235,7 +1231,7 @@ scalar_vdisort_model make_problem_12_model(const bool subdivided) try {
       std::move(up),
       std::move(down),
       Tensor3(nlayers, 0, nstokes),
-      stream_surface(lambert, 1, nquad, disort_test::reference::problem_12_beam_mu),
+      stream_reflection(lambert, 1, nquad, disort_test::reference::problem_12_beam_mu),
       disort_test::reference::problem_12_beam_mu,
       Vector{disort_test::reference::problem_12_beam / disort_test::reference::problem_12_beam_mu, 0.0, 0.0, 0.0},
       0.0,
@@ -1252,11 +1248,11 @@ scalar_vdisort_model make_problem_12_model(const bool subdivided) try {
           .beam_intensity      = disort_test::reference::problem_12_beam / disort_test::reference::problem_12_beam_mu,
           .delta_m_fraction    = delta_m_fraction,
           .optical_depth_scale = optical_depth_scale,
-          .user_surface        = scalar_surface(lambert,
-                                                1,
-                                                disort_test::reference::problem_12_user_mu,
-                                                upward_streams(nquad),
-                                                disort_test::reference::problem_12_beam_mu)};
+          .user_surface        = reflection(lambert,
+                                            1,
+                                            disort_test::reference::problem_12_user_mu,
+                                            upward_streams(nquad),
+                                            disort_test::reference::problem_12_beam_mu)};
 } catch (std::exception& e) { throw std::runtime_error(arts::format("Error in make_problem_12_model:\n{}", e.what())); }
 
 void test_problem_12() try {
@@ -1360,10 +1356,8 @@ vdisort::main_data make_problem_13_model(const disort_test::reference::albedo_tr
     physical_top                  = test.cumulative_tau[layer];
   }
 
-  Tensor4                         up(2, nmodes, n, nstokes, 0.0), down(2, nmodes, n, nstokes, 0.0);
-  const disort::brdf::RawFunction lambert = [](Numeric, Numeric, Numeric) {
-    return disort_test::reference::problem_13_surface_albedo * Constant::inv_pi;
-  };
+  Tensor4                          up(2, nmodes, n, nstokes, 0.0), down(2, nmodes, n, nstokes, 0.0);
+  const disort_test::model_surface lambert{disort_test::lambertian{disort_test::reference::problem_13_surface_albedo}};
   return vdisort_test::make_solver(nquad,
                                    nmodes,
                                    AscendingGrid{std::move(scaled_cumulative_tau)},
@@ -1372,7 +1366,7 @@ vdisort::main_data make_problem_13_model(const disort_test::reference::albedo_tr
                                    std::move(up),
                                    std::move(down),
                                    Tensor3(nlayers, 0, nstokes),
-                                   stream_surface(lambert, 1, nquad, disort_test::reference::problem_13_beam_mu),
+                                   stream_reflection(lambert, 1, nquad, disort_test::reference::problem_13_beam_mu),
                                    disort_test::reference::problem_13_beam_mu,
                                    Vector{disort_test::reference::problem_13_beam, 0.0, 0.0, 0.0},
                                    0.0,
@@ -1381,14 +1375,12 @@ vdisort::main_data make_problem_13_model(const disort_test::reference::albedo_tr
 
 void test_problem_13_boundary_limits() try {
   using namespace disort_test::reference;
-  constexpr Numeric               depth   = 0.25;
-  constexpr Index                 nquad   = problem_13_streams;
-  constexpr Index                 nmodes  = 1;
-  constexpr Index                 nstokes = vdisort::stokes_dimension;
-  constexpr Index                 n       = nquad / 2;
-  const disort::brdf::RawFunction lambert = [](Numeric, Numeric, Numeric) {
-    return problem_13_surface_albedo * Constant::inv_pi;
-  };
+  constexpr Numeric                depth   = 0.25;
+  constexpr Index                  nquad   = problem_13_streams;
+  constexpr Index                  nmodes  = 1;
+  constexpr Index                  nstokes = vdisort::stokes_dimension;
+  constexpr Index                  n       = nquad / 2;
+  const disort_test::model_surface lambert{disort_test::lambertian{problem_13_surface_albedo}};
   auto absorbing = vdisort_test::make_solver(nquad,
                                              nmodes,
                                              AscendingGrid{depth},
@@ -1397,7 +1389,7 @@ void test_problem_13_boundary_limits() try {
                                              Tensor4(2, nmodes, n, nstokes, 0.0),
                                              Tensor4(2, nmodes, n, nstokes, 0.0),
                                              Tensor3(1, 0, nstokes),
-                                             stream_surface(lambert, 1, nquad, problem_13_beam_mu),
+                                             stream_reflection(lambert, 1, nquad, problem_13_beam_mu),
                                              problem_13_beam_mu,
                                              Vector{problem_13_beam, 0.0, 0.0, 0.0},
                                              0.0,
@@ -1441,18 +1433,33 @@ void test_problem_13() try {
   }
 } catch (std::exception& e) { throw std::runtime_error(arts::format("Error in test_problem_13:\n{}", e.what())); }
 
-disort::brdf::RawFunction problem_14_raw(const disort_test::reference::brdf_type type) {
+disort_test::model_surface problem_14_surface(const disort_test::reference::brdf_type type,
+                                              const bool                              shadowing = false) {
   using enum disort_test::reference::brdf_type;
+  using namespace surface_scattering;
+  using disort_test::model_surface;
   switch (type) {
-    case hapke:    return disort::brdf::Hapke{};
-    case cox_munk: return disort::brdf::CoxMunk{};
-    case rpv:      return disort::brdf::RPV{};
-    case ross_li:  return disort::brdf::RossLi{};
+    case hapke: return model_surface{HapkeBRDF{}};
+    case cox_munk:
+      return model_surface{CoxMunkBRDF{.wind_speed = 12.0, .refractive_index = 1.34, .shadowing = shadowing}};
+    case rpv:     return model_surface{RPVBRDF{}};
+    case ross_li: return model_surface{RossLiBRDF{}};
   }
   std::unreachable();
 }
 
-problem_9_model make_problem_14_model(const disort::brdf::RawFunction& raw) try {
+/* The Cox-Munk surface polarizes what it reflects, and the others do not.  The atmospheres of problems 14 and 15
+   scatter only the intensity, so they do not turn the polarization of the reflected radiance into intensity, for which
+   the scalar references still hold, nor do they scatter it back down. */
+void expect_polarized_only_by_surface(const std::string_view                  name,
+                                      const rtepack::stokvec&                 value,
+                                      const disort_test::reference::brdf_type type,
+                                      const bool                              upward) {
+  if (upward and type == disort_test::reference::brdf_type::cox_munk) return;
+  expect_unpolarized(name, value);
+}
+
+problem_9_model make_problem_14_model(const disort_test::model_surface& surface) try {
   constexpr Index   nquad   = disort_test::reference::problem_14_streams;
   constexpr Index   nmodes  = nquad;
   constexpr Index   nlayers = 1;
@@ -1484,7 +1491,7 @@ problem_9_model make_problem_14_model(const disort::brdf::RawFunction& raw) try 
                                 Tensor4(2, nmodes, n, nstokes, 0.0),
                                 Tensor4(2, nmodes, n, nstokes, 0.0),
                                 Tensor3(nlayers, 0, nstokes),
-                                stream_surface(raw, nmodes, nquad, disort_test::reference::problem_14_beam_mu),
+                                stream_reflection(surface, nmodes, nquad, disort_test::reference::problem_14_beam_mu),
                                 disort_test::reference::problem_14_beam_mu,
                                 Vector{disort_test::reference::problem_14_beam, 0.0, 0.0, 0.0},
                                 0.0,
@@ -1493,34 +1500,35 @@ problem_9_model make_problem_14_model(const disort::brdf::RawFunction& raw) try 
           .user_phase      = std::move(user_phase),
           .user_beam_phase = std::move(user_beam_phase),
           .user_surface =
-              scalar_surface(raw, nmodes, user_mu, upward_streams(nquad), disort_test::reference::problem_14_beam_mu)};
+              reflection(surface, nmodes, user_mu, upward_streams(nquad), disort_test::reference::problem_14_beam_mu)};
 } catch (std::exception& e) { throw std::runtime_error(arts::format("Error in make_problem_14_model:\n{}", e.what())); }
 
-void update_scalar_brdf(problem_9_model&                 model,
-                        const disort::brdf::RawFunction& raw,
-                        const Index                      nmodes,
-                        const ConstVectorView&           user_mu,
-                        const Numeric                    mu0) try {
+void update_surface(problem_9_model&                  model,
+                    const disort_test::model_surface& surface,
+                    const Index                       nmodes,
+                    const ConstVectorView&            user_mu,
+                    const Numeric                     mu0) try {
   const Vector streams = upward_streams(model.solver.mu().size());
-  model.solver.surface(scalar_surface(raw, nmodes, streams, streams, mu0));
-  model.user_surface = scalar_surface(raw, nmodes, user_mu, streams, mu0);
+  model.solver.surface(reflection(surface, nmodes, streams, streams, mu0));
+  model.user_surface = reflection(surface, nmodes, user_mu, streams, mu0);
   model.solver.solve_for_coefs();
   model.solver.rad_field();
-} catch (std::exception& e) { throw std::runtime_error(arts::format("Error in update_scalar_brdf:\n{}", e.what())); }
+} catch (std::exception& e) { throw std::runtime_error(arts::format("Error in update_surface:\n{}", e.what())); }
 
 void test_problem_14() try {
   using namespace disort_test::reference;
-  auto model = make_problem_14_model(problem_14_raw(problem_14.front().type));
+  auto model = make_problem_14_model(problem_14_surface(problem_14.front().type));
   for (Index case_index = 0; case_index < static_cast<Index>(problem_14.size()); ++case_index) {
-    const auto& test = problem_14[case_index];
-    const auto  raw  = problem_14_raw(test.type);
-    if (case_index != 0) update_scalar_brdf(model, raw, problem_14_streams, problem_14_user_mu, problem_14_beam_mu);
+    const auto& test    = problem_14[case_index];
+    const auto  surface = problem_14_surface(test.type);
+    if (case_index != 0) update_surface(model, surface, problem_14_streams, problem_14_user_mu, problem_14_beam_mu);
     for (Index azimuth = 0; azimuth < static_cast<Index>(test.azimuth.size()); ++azimuth)
       for (Index angle = 0; angle < static_cast<Index>(problem_14_user_mu.size()); ++angle)
-        expect_reference(arts::format("{} raw radiance [{}, {}]", test.name, azimuth, angle),
-                         problem_14_beam_mu * raw(problem_14_user_mu[angle], problem_14_beam_mu, test.azimuth[azimuth]),
-                         test.radiance[azimuth, angle],
-                         2e-5);
+        expect_reference(
+            arts::format("{} raw radiance [{}, {}]", test.name, azimuth, angle),
+            problem_14_beam_mu * surface.brdf(problem_14_user_mu[angle], problem_14_beam_mu, test.azimuth[azimuth]),
+            test.radiance[azimuth, angle],
+            2e-5);
 
     const AscendingGrid      tau{0.0};
     rtepack::stokvec_tensor3 user(tau.size(), test.azimuth.size(), problem_14_user_mu.size());
@@ -1529,7 +1537,7 @@ void test_problem_14() try {
     for (Index azimuth = 0; azimuth < static_cast<Index>(test.azimuth.size()); ++azimuth) {
       for (Index angle = 0; angle < static_cast<Index>(problem_14_user_mu.size()); ++angle) {
         const auto label = arts::format("{} solver radiance [{}, {}]", test.name, azimuth, angle);
-        expect_unpolarized(label, user[0, azimuth, angle]);
+        expect_polarized_only_by_surface(label, user[0, azimuth, angle], test.type, problem_14_user_mu[angle] > 0.0);
         expect_reference(label, user[0, azimuth, angle].I(), test.radiance[azimuth, angle], 2e-5);
       }
     }
@@ -1537,7 +1545,10 @@ void test_problem_14() try {
     vdisort::flux_data flux_data;
     const auto         values = model.solver.flux(flux_data, 0.0);
     for (Index stream = 0; stream < static_cast<Index>(flux_data.u0.size()); ++stream)
-      expect_unpolarized(arts::format("{} flux field [{}]", test.name, stream), flux_data.u0[stream]);
+      expect_polarized_only_by_surface(arts::format("{} flux field [{}]", test.name, stream),
+                                       flux_data.u0[stream],
+                                       test.type,
+                                       stream < problem_14_streams / 2);
     expect_reference(arts::format("{} direct flux", test.name), values.down_direct, test.direct);
     expect_reference(arts::format("{} diffuse-down flux", test.name), values.down_diffuse, test.diffuse_down);
     expect_reference(arts::format("{} upward flux", test.name), values.up, test.up, 2e-5);
@@ -1545,14 +1556,9 @@ void test_problem_14() try {
   }
 } catch (std::exception& e) { throw std::runtime_error(arts::format("Error in test_problem_14:\n{}", e.what())); }
 
-disort::brdf::RawFunction problem_15_raw(const disort_test::reference::brdf_type type) try {
-  if (type == disort_test::reference::brdf_type::cox_munk) return disort::brdf::CoxMunk{.shadowing = true};
-  return problem_14_raw(type);
-} catch (std::exception& e) { throw std::runtime_error(arts::format("Error in problem_15_raw:\n{}", e.what())); }
-
-problem_9_model make_problem_15_model(const disort::brdf::RawFunction& raw,
-                                      const Matrix&                    transport_moments,
-                                      const AscendingGrid&             scaled_tau) try {
+problem_9_model make_problem_15_model(const disort_test::model_surface& surface,
+                                      const Matrix&                     transport_moments,
+                                      const AscendingGrid&              scaled_tau) try {
   using namespace disort_test::reference;
   constexpr Index nquad   = problem_15_streams;
   constexpr Index nmodes  = nquad;
@@ -1601,7 +1607,7 @@ problem_9_model make_problem_15_model(const disort::brdf::RawFunction& raw,
                                           Tensor4(2, nmodes, n, nstokes, 0.0),
                                           Tensor4(2, nmodes, n, nstokes, 0.0),
                                           Tensor3(nlayers, 0, nstokes),
-                                          stream_surface(raw, nmodes, nquad, problem_15_beam_mu),
+                                          stream_reflection(surface, nmodes, nquad, problem_15_beam_mu),
                                           problem_15_beam_mu,
                                           Vector{problem_15_beam, 0.0, 0.0, 0.0},
                                           0.0,
@@ -1609,7 +1615,7 @@ problem_9_model make_problem_15_model(const disort::brdf::RawFunction& raw,
   return {.solver          = std::move(solver),
           .user_phase      = std::move(user_phase),
           .user_beam_phase = std::move(user_beam_phase),
-          .user_surface = scalar_surface(raw, nmodes, problem_15_user_mu, upward_streams(nquad), problem_15_beam_mu)};
+          .user_surface = reflection(surface, nmodes, problem_15_user_mu, upward_streams(nquad), problem_15_beam_mu)};
 } catch (std::exception& e) { throw std::runtime_error(arts::format("Error in make_problem_15_model:\n{}", e.what())); }
 
 void test_problem_15() try {
@@ -1670,11 +1676,12 @@ void test_problem_15() try {
   const auto scaled_depth = [f = fraction[1]](const Numeric tau) {
     return tau <= problem_15_tau[0] ? tau : problem_15_tau[0] + (tau - problem_15_tau[0]) * (1.0 - f);
   };
-  auto model = make_problem_15_model(problem_15_raw(problem_15.front().type), transport, scaled_tau);
+  auto model = make_problem_15_model(problem_14_surface(problem_15.front().type, true), transport, scaled_tau);
   for (Index case_index = 0; case_index < static_cast<Index>(problem_15.size()); ++case_index) {
     const auto& test = problem_15[case_index];
     if (case_index != 0)
-      update_scalar_brdf(model, problem_15_raw(test.type), problem_15_streams, problem_15_user_mu, problem_15_beam_mu);
+      update_surface(
+          model, problem_14_surface(test.type, true), problem_15_streams, problem_15_user_mu, problem_15_beam_mu);
     const AscendingGrid scaled_output_tau(problem_15_output_tau.begin(), problem_15_output_tau.end(), scaled_depth);
     rtepack::stokvec_tensor3 user(scaled_output_tau.size(), problem_15_azimuth.size(), problem_15_user_mu.size());
     model.solver.ungridded_u_user(user,
@@ -1691,7 +1698,7 @@ void test_problem_15() try {
         for (Index angle = 0; angle < static_cast<Index>(problem_15_user_mu.size()); ++angle) {
           auto       intensity = user[level, azimuth, angle] + corr[angle];
           const auto label     = arts::format("{} radiance [{}, {}, {}]", test.name, azimuth, level, angle);
-          expect_unpolarized(label, intensity);
+          expect_polarized_only_by_surface(label, intensity, test.type, problem_15_user_mu[angle] > 0.0);
           expect_reference(label, intensity.I(), test.radiance[azimuth, level, angle]);
         }
       }

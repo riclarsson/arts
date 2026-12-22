@@ -77,6 +77,10 @@ class AtmosphericFlux:
 
         self.ws.surf_fieldPlanet(option="Earth")
         self.ws.surf_field["t"] = surf_temperature
+        self.ws.surf_models = pyarts.arts.MapOfSurfaceScatteringModel()
+        self.ws.surf_models.add(
+            "ground", pyarts.arts.LambertianSurfaceScatterer("reflectivity")
+        )
         self.ws.abs_bandsSelectFrequencyByLine(fmin=40e9)
 
         self.ws.atm_fieldRead(
@@ -159,14 +163,13 @@ class AtmosphericFlux:
 
         # Visible
         self.ws.freq_grid = self.visf
+        self.ws.surf_field["reflectivity"] = self.visible_surf_reflectivity
         self.ws.disort_settings_agendaSetup(
             layer_emission_setting="None",
             scat_setting="None",
             space_setting="None",
-            surf_setting="Lambertian",
+            surf_setting="SurfaceScatteringModel",
             sun_setting="Sun",
-            surf_lambertian_value=self.visible_surf_reflectivity *
-            np.ones_like(self.visf)
         )
         self.ws.spectral_flux_components_profileDisortFromAgenda()
 
@@ -179,14 +182,13 @@ class AtmosphericFlux:
 
         # IR
         self.ws.freq_grid = self.ir_f
+        self.ws.surf_field["reflectivity"] = self.thermal_surf_reflectivity
         self.ws.disort_settings_agendaSetup(
             layer_emission_setting="LinearInTau",
             scat_setting="None",
             space_setting="CosmicMicrowaveBackgroundRadiation",
-            surf_setting="ThermalLambertian",
+            surf_setting="ThermalSurfaceScatteringModel",
             sun_setting="None",
-            surf_lambertian_value=self.thermal_surf_reflectivity *
-            np.ones_like(self.visf)
         )
         self.ws.spectral_flux_components_profileDisortFromAgenda()
 

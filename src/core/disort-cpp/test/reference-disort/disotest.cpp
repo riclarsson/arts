@@ -1,9 +1,10 @@
-#include <disort-brdf.h>
+#include <disort_surface.h>
 #include <legendre.h>
 
 #include <limits>
 
 #include "../reference-data.h"
+#include "../surface-models.h"
 #include "../test-helpers.h"
 
 namespace legacy_disotest {
@@ -81,6 +82,17 @@ Vector upward_streams(const Index nquad) {
   Vector mu(nquad / 2), weights(nquad / 2);
   Legendre::PositiveDoubleGaussLegendre(mu, weights);
   return mu;
+}
+
+//! The reflection between nquad streams, for the beam cosine mu0; none without a surface
+disort::surface_reflection stream_surface(const disort_test::model_surface& surface,
+                                          const Index                       number_of_modes,
+                                          const Index                       nquad,
+                                          const Numeric                     mu0) {
+  if (not surface) return {};
+  const Vector streams = upward_streams(nquad);
+  return disort::fourier_reflection(
+      surface.into(streams), disort_test::surface_frequency, number_of_modes, streams, mu0);
 }
 
 //! The beam cosine a surface reflects: mu0 with a beam, NaN without
@@ -164,13 +176,14 @@ void disort_test06() {
     const AscendingGrid tau{depth};
     Matrix              up(nquad, nquad / 2, 0.0), down(nquad, nquad / 2, 0.0);
 
-    disort::brdf::RawFunction raw;
+    disort_test::model_surface surface;
     if (test.surface == surface_type::lambertian)
-      raw = [albedo = test.lambertian_albedo](Numeric, Numeric, Numeric) { return albedo * Constant::inv_pi; };
+      surface = disort_test::model_surface{disort_test::lambertian{test.lambertian_albedo}};
     else if (test.surface == surface_type::hapke)
-      raw = disort::brdf::Hapke{.opposition_amplitude     = test.hapke_parameters[0],
-                                .opposition_width         = test.hapke_parameters[1],
-                                .single_scattering_albedo = test.hapke_parameters[2]};
+      surface =
+          disort_test::model_surface{surface_scattering::HapkeBRDF{.opposition_amplitude = test.hapke_parameters[0],
+                                                                   .opposition_width     = test.hapke_parameters[1],
+                                                                   .single_scat_albedo   = test.hapke_parameters[2]}};
 
     const Numeric top_planck =
         band_blackbody_radiance(test.top_temperature, problem_6_wavenumber_low, problem_6_wavenumber_high);
@@ -189,19 +202,16 @@ void disort_test06() {
                      test.interface_temperature[1], problem_6_wavenumber_low, problem_6_wavenumber_high)});
     }
 
-    auto dis = make_disort(
-        nquad,
-        tau,
-        Vector{std::max(test.single_scattering_albedo, 1e-8)},
-        henyey_greenstein(Vector{0.0}, nquad),
-        test.beam_mu,
-        test.beam,
-        std::move(up),
-        std::move(down),
-        std::move(source),
-        raw ? disort::brdf::fourier_modes(
-                  raw, nquad, upward_streams(nquad), upward_streams(nquad), beam_cosine(test.beam, test.beam_mu))
-            : disort::surface_reflection{});
+    auto dis = make_disort(nquad,
+                           tau,
+                           Vector{std::max(test.single_scattering_albedo, 1e-8)},
+                           henyey_greenstein(Vector{0.0}, nquad),
+                           test.beam_mu,
+                           test.beam,
+                           std::move(up),
+                           std::move(down),
+                           std::move(source),
+                           stream_surface(surface, nquad, nquad, beam_cosine(test.beam, test.beam_mu)));
 
     disort::flux_data flux_data;
     for (Index level = 0; level < static_cast<Index>(test.output_tau.size()); ++level) {
@@ -238,17 +248,15 @@ void disort_test07() {
         c.top_isotropic + band_blackbody_radiance(c.top_boundary_temperature, c.wavenumber_low, c.wavenumber_high);
 
     // The surface's Planck radiance; DISORT applies its emissivity, as DISORT's BEMST
-    disort::brdf::RawFunction raw;
+    disort_test::model_surface model;
     up[0] = bottom_planck;
     if (c.surface == disort_test::reference::surface_type::lambertian) {
-      raw = [albedo = c.lambertian_albedo](Numeric, Numeric, Numeric) { return albedo * Constant::inv_pi; };
+      model = disort_test::model_surface{disort_test::lambertian{c.lambertian_albedo}};
     } else if (c.surface == disort_test::reference::surface_type::hapke) {
-      raw = disort::brdf::Hapke{};
+      model = disort_test::model_surface{surface_scattering::HapkeBRDF{}};
     }
 
-    const Vector streams = upward_streams(c.streams);
-    auto         surface = raw ? disort::brdf::fourier_modes(raw, c.streams, streams, streams, beam_cosine(c.beam, 0.5))
-                               : disort::surface_reflection{};
+    auto surface = stream_surface(model, c.streams, c.streams, beam_cosine(c.beam, 0.5));
 
     auto dis = make_disort(
         c.streams,
@@ -302,18 +310,18 @@ disort::main_data problem10(const Index nquad) {
   for (Size i = 0; i < test.interface_temperature.size(); ++i)
     source_radiance[i] =
         band_blackbody_radiance(test.interface_temperature[i], test.wavenumber_low, test.wavenumber_high);
-  const Numeric mu0     = nquad == 2 ? 0.500001 : 0.5;
-  const Vector  streams = upward_streams(nquad);
-  return make_disort(nquad,
-                     tau,
-                     test.single_scattering_albedo,
-                     henyey_greenstein(disort_test::reference::problem_9c_asymmetry, nquad),
-                     mu0,
-                     Constant::pi,
-                     up,
-                     down,
-                     linear_polynomial(tau, source_radiance),
-                     disort::brdf::lambertian_fourier_modes(test.surface_albedo, 1, streams, streams, mu0));
+  const Numeric mu0 = nquad == 2 ? 0.500001 : 0.5;
+  return make_disort(
+      nquad,
+      tau,
+      test.single_scattering_albedo,
+      henyey_greenstein(disort_test::reference::problem_9c_asymmetry, nquad),
+      mu0,
+      Constant::pi,
+      up,
+      down,
+      linear_polynomial(tau, source_radiance),
+      stream_surface(disort_test::model_surface{disort_test::lambertian{test.surface_albedo}}, 1, nquad, mu0));
 }
 
 void disort_test09c() {
@@ -368,19 +376,22 @@ void disort_test13() {
     const AscendingGrid tau   = multilayer ? AscendingGrid{0.5, 1.0} : AscendingGrid{1.0};
     const Vector        omega = multilayer ? Vector{0.99, 0.50} : Vector{0.99};
     const Vector        g(tau.size(), 0.8);
-    const Vector        streams = upward_streams(nquad);
-    auto dis = make_disort(nquad,
-                           tau,
-                           omega,
-                           henyey_greenstein(g, nquad),
-                           0.5,
-                           2.0,
-                           {},
-                           {},
-                           {},
-                           disort::brdf::lambertian_fourier_modes(
-                               disort_test::reference::problem_13_surface_albedo, 1, streams, streams, 0.5),
-                           Vector(tau.size(), std::pow(0.8, nquad)));
+    auto                dis = make_disort(
+        nquad,
+        tau,
+        omega,
+        henyey_greenstein(g, nquad),
+        0.5,
+        2.0,
+        {},
+        {},
+        {},
+        stream_surface(
+            disort_test::model_surface{disort_test::lambertian{disort_test::reference::problem_13_surface_albedo}},
+            1,
+            nquad,
+            0.5),
+        Vector(tau.size(), std::pow(0.8, nquad)));
     if (multilayer) {
       run_case("test_13c (special-boundary equivalent)", dis, Vector{0.0, 1.0});
       run_case("test_13d (regular method)", dis, Vector{0.0, 1.0});

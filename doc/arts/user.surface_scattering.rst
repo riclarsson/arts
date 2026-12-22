@@ -43,7 +43,7 @@ Using the framework requires four things:
     "weighting" [ label = "surf_models.weighting_option" shape = "ellipse" ];
     "masks" [ label = "surf_field[SurfacePropertyTag(name)]" shape = "ellipse" ];
     "properties" [ label = "surf_spectral_field[property] or surf_field[property]" shape = "ellipse" ];
-    "model classes" [ label = "Lambertian / Fresnel / FlatScalar / Tessem / Telsem" ];
+    "model classes" [ label = "Lambertian / Hapke / RPV / RossLi / CoxMunk /\nFresnel / FlatScalar / Tessem / Telsem" ];
     "raw weight" [ label = "mask value at the hit point" ];
     "agenda" [ label = "spectral_rad_surf_agenda" style = "filled" ];
     "models" -> "named lookup" [ arrowhead = "none" ];
@@ -58,9 +58,10 @@ Using the framework requires four things:
 The scattering models
 *********************
 
-The first three models hold the name of the property that they read (see
+Most models hold the names of the properties that they read (see
 `Surface properties`_).  The last two are empirical models of microwave
-emissivity (see :ref:`Sec Empirical microwave surface emissivity`):
+emissivity (see :ref:`Sec Empirical microwave surface emissivity`).  The equations are in
+:doc:`concept.surface_scattering`:
 
 .. list-table::
    :header-rows: 1
@@ -71,9 +72,29 @@ emissivity (see :ref:`Sec Empirical microwave surface emissivity`):
    * - :class:`~pyarts3.arts.LambertianSurfaceScatterer`
      - Diffuse, isotropic; reflectivity :math:`r(\nu)`
      - ``reflectivity``, the name of :math:`r`
+   * - :class:`~pyarts3.arts.HapkeSurfaceScatterer`
+     - Diffuse; soil of particles with an opposition effect
+     - ``opposition_amplitude``, ``opposition_width`` and
+       ``single_scat_albedo``, the names of :math:`B_0`, :math:`h` and :math:`w`
+   * - :class:`~pyarts3.arts.RPVSurfaceScatterer`
+     - Diffuse; soil and vegetation of Rahman, Pinty and Verstraete
+     - ``rho0``, ``kappa``, ``asymmetry`` and ``hotspot``, the names of
+       :math:`\rho_0`, :math:`k`, :math:`g` and :math:`h`
+   * - :class:`~pyarts3.arts.RossLiSurfaceScatterer`
+     - Diffuse; vegetation of the Ross-Thick and Li-Sparse kernels
+     - ``isotropic``, ``volumetric``, ``geometric`` and ``hotspot_angle``, the
+       names of :math:`f_\text{iso}`, :math:`f_\text{vol}`,
+       :math:`f_\text{geo}` and :math:`\alpha_0` (in degrees)
+   * - :class:`~pyarts3.arts.CoxMunkSurfaceScatterer`
+     - Diffuse, polarized; the rough sea of Cox and Munk
+     - ``wind_speed``, ``refractive_index`` and, if the water absorbs,
+       ``refractive_index_imag``, the names of :math:`v` and the parts of the
+       refractive index, and ``shadowing`` (a :class:`bool`, default True)
    * - :class:`~pyarts3.arts.FresnelSurfaceScatterer`
-     - Specular; real refractive index :math:`n_2(\nu)` under medium :math:`n_1`
-     - ``refractive_index``, the name of :math:`n_2`, and ``n1`` (a :class:`float`, default 1.0)
+     - Specular; refractive index :math:`n_2(\nu)` under medium :math:`n_1`
+     - ``refractive_index`` and, if the surface absorbs,
+       ``refractive_index_imag``, the names of the parts of :math:`n_2`, and
+       ``n1`` (a :class:`float`, default 1.0)
    * - :class:`~pyarts3.arts.FlatScalarSurfaceScatterer`
      - Specular; angle-independent reflectance :math:`R(\nu)`
      - ``reflectivity``, the name of :math:`R`
@@ -348,6 +369,15 @@ call ``vdisort_settingsSurfaceScatteringModel`` or
   the horizon.  Diffuse models reflect the sun.
 - **A model needs a weight.**  It is an error if no model has a weight at the
   position.
+- **Set the number of Fourier modes.**  Reflection that depends on the azimuth
+  needs a ``fourier_mode_dimension`` above 1, and more modes the narrower the
+  glint or the hot spot is.  The gin ``azimuth_quadrature_points`` sets how
+  finely the azimuth is sampled for the modes.
+- **User directions of the cores.**  The solver classes in ``arts.disort`` and
+  ``arts.vdisort`` take the surface as a ``SurfaceReflection``, and a
+  calculation at user angles needs the reflection into these too.
+  ``SurfaceReflection.from_surf_models`` computes both.  Reflection that is not
+  one of the models can be given as arrays of its Fourier modes instead.
 - **No Jacobian.**  The solvers give no derivatives by the surface properties.
 
 See :doc:`user.disort` for the solvers.

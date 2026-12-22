@@ -38,7 +38,6 @@ template <typename Setup> std::string get_agendaSetup_doc(const std::string& met
         for (auto sun_setting : enumstrs::settings_agenda_setup_sun_typeNames<>) {
           for (auto surface_setting : enumstrs::settings_agenda_setup_surface_typeNames<>) {
             Agenda x{};
-            Vector y{-99, 0, 99};
             try {
               setup(x,
                     std::string{layer_emission_setting},
@@ -46,14 +45,13 @@ template <typename Setup> std::string get_agendaSetup_doc(const std::string& met
                     std::string{space_setting},
                     std::string{sun_setting},
                     std::string{surface_setting},
-                    y,
                     123);
             } catch (std::exception&) { continue; }
 
             count++;
             combinations += arts::format(
                 R"(
-.. rubric:: ``{}({}="{}", {}="{}", {}="{}", {}="{}", {}="{}", {}=lambertian_reflection, min_optical_depth=min_optical_depth)``
+.. rubric:: ``{}({}="{}", {}="{}", {}="{}", {}="{}", {}="{}", min_optical_depth=min_optical_depth)``
 
 {}
 )",
@@ -68,8 +66,7 @@ template <typename Setup> std::string get_agendaSetup_doc(const std::string& met
                 sun_setting,
                 method.in[4].substr(1),
                 surface_setting,
-                method.in[5].substr(1),
-                replace(replace(x.sphinx_list(), "[-99, 0, 99]", "lambertian_reflection"), "123", "min_optical_depth"));
+                replace(x.sphinx_list(), "123", "min_optical_depth"));
           }
         }
       }

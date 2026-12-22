@@ -5,8 +5,8 @@
 * Single scattering by an optically thin Rayleigh layer: a table of the
   exact single-scattering Stokes vectors on the two extra streams.
 * A gas-only atmosphere over a Fresnel surface: ARTS's linear-in-tau
-  transmission (rtepack.tran), Planck (physics.planck) and Fresnel
-  reflection (vdisort.fresnel_reflection).
+  transmission (rtepack.tran), Planck (physics.planck) and the Fresnel
+  equations.
 
 No RT3 output enters a reference.
 """
@@ -143,6 +143,14 @@ def test_single_scattering():
     assert dev < 10 * tau, dev
 
 
+def fresnel_reflectance(mu, n):
+    """The Fresnel reflection matrix of [I, Q, U, V] by a surface of index n under a medium of index 1"""
+    s = np.sqrt(n**2 - 1 + mu**2 + 0j)
+    rv, rh = (n**2 * mu - s) / (n**2 * mu + s), (mu - s) / (mu + s)
+    i, q, c = (abs(rv)**2 + abs(rh)**2) / 2, (abs(rv)**2 - abs(rh)**2) / 2, rv * np.conj(rh)
+    return np.array([[i, q, 0, 0], [q, i, 0, 0], [0, 0, c.real, -c.imag], [0, 0, c.imag, c.real]])
+
+
 def test_gas_fresnel():
     """Gas-only, Planck linear in tau, polarizing Fresnel surface, nstokes 4;
     every level and stream, m = 0, and every m > 0 mode exactly 0.
@@ -150,7 +158,7 @@ def test_gas_fresnel():
     Each layer is ARTS's linear-in-tau step, I_end = T (I_start - J_start) +
     L (J_start - J_end) + J_end with T and L of rtepack.tran and J = [B, 0, 0, 0].
     The surface emits (1 - R) [B_s, 0, 0, 0] and reflects R I_down, R of
-    vdisort.fresnel_reflection."""
+    fresnel_reflectance."""
     f, n = 89e9, 3.0 + 0.2j
     height = np.array([3000.0, 2000.0, 1000.0, 0.0])
     temperature = np.array([220.0, 240.0, 265.0, 285.0])
@@ -186,7 +194,7 @@ def test_gas_fresnel():
         down[0, i, 0] = arts.physics.planck(f, sky)
         for l in range(3):
             down[l + 1, i] = step(down[l, i], l, m, l, l + 1)
-        refl = np.asarray(arts.vdisort.fresnel_reflection(m, n))
+        refl = fresnel_reflectance(m, n)
         up[3, i] = (np.eye(4)[0] - refl[:, 0]) * arts.physics.planck(f, tsurf) + refl @ down[3, i]
         for l in reversed(range(3)):
             up[l, i] = step(up[l + 1, i], l, m, l + 1, l)

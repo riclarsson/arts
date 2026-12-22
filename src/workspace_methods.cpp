@@ -6796,15 +6796,13 @@ A description of the options is given below.
                       "space_setting",
                       "sun_setting",
                       "surf_setting",
-                      "surf_lambertian_value",
                       other.gin[0]},
-        .gin_type  = {"String", "String", "String", "String", "String", "Vector", other.gin_type[0]},
+        .gin_type  = {"String", "String", "String", "String", "String", other.gin_type[0]},
         .gin_value = {String{"LinearInTau"},
                       String{"None"},
                       String{"CosmicMicrowaveBackgroundRadiation"},
                       String{"None"},
                       String{"Thermal"},
-                      Vector{},
                       other.gin_value[0]},
         .gin_desc =
             {"Layer emission settings",
@@ -6812,7 +6810,6 @@ A description of the options is given below.
              "Space settings",
              "Sun settings",
              "Surface settings",
-             "Surface lambertian value (must be the size of the frequency grid; used only when surface is set to a Lambertian variant)",
              other.gin_desc[0]},
     };
   }
@@ -7334,21 +7331,6 @@ must include moments through degree
       .in     = {"disort_settings"},
   };
   wsm_data["vdisort_settingsNoSurfaceScattering"] = vdisort_method("disort_settingsNoSurfaceScattering");
-
-  wsm_data["disort_settingsSurfaceLambertian"] = {
-      .desc      = R"(Sets the surface to Lambertian.
-
-The surface reflects the sun's beam at the sun's zenith angle, so set the sun first.
-)",
-      .author    = {"Richard Larsson"},
-      .out       = {"disort_settings"},
-      .in        = {"disort_settings"},
-      .gin       = {"value"},
-      .gin_type  = {"Numeric,Vector"},
-      .gin_value = {std::nullopt},
-      .gin_desc  = {"The value of the BDRF in all directions (Numeric for constant, Vector for spectral)"},
-  };
-  wsm_data["vdisort_settingsSurfaceLambertian"] = vdisort_method("disort_settingsSurfaceLambertian");
 
   wsm_data["disort_settingsSurfaceScatteringModel"] = {
       .desc      = R"(Sets the surface to that of *surf_models*.

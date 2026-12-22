@@ -50,6 +50,8 @@
 #include <stdexcept>
 #include <string>
 
+#include "../surface-models.h"
+
 namespace rt3 = polradtran::rt3;
 namespace rt4 = polradtran::rt4;
 
@@ -250,13 +252,12 @@ struct thermal_result {
 };
 
 thermal_result thermal(const atmosphere& a, Numeric max_delta_tau, bool fresnel) {
-  const rt4::surface     g4 = fresnel ? rt4::surface{polradtran::fresnel_surface{.refractive_index = Complex{3.0, 0.2}}}
-                                      : rt4::surface{polradtran::lambertian_surface{.albedo = 0.3}};
-  const rt3::surface     g3 = fresnel ? rt3::surface{polradtran::fresnel_surface{.refractive_index = Complex{3.0, 0.2}}}
-                                      : rt3::surface{polradtran::lambertian_surface{.albedo = 0.3}};
-  const vdisort::surface gv = fresnel
-                                  ? vdisort::surface{vdisort::fresnel_surface{.refractive_index = Complex{3.0, 0.2}}}
-                                  : vdisort::surface{vdisort::lambertian_surface{.albedo = 0.3}};
+  const rt4::surface g4 = fresnel ? rt4::surface{polradtran::fresnel_surface{.refractive_index = Complex{3.0, 0.2}}}
+                                  : rt4::surface{polradtran::lambertian_surface{.albedo = 0.3}};
+  const rt3::surface g3 = fresnel ? rt3::surface{polradtran::fresnel_surface{.refractive_index = Complex{3.0, 0.2}}}
+                                  : rt3::surface{polradtran::lambertian_surface{.albedo = 0.3}};
+  const auto         gv = fresnel ? disort_test::model_surface{disort_test::fresnel{Complex{3.0, 0.2}}}
+                                  : disort_test::model_surface{disort_test::lambertian{0.3}};
 
   const auto p4 = rt4::problem_from_path(
       a.ray_path,
@@ -293,7 +294,9 @@ thermal_result thermal(const atmosphere& a, Numeric max_delta_tau, bool fresnel)
                                                0,
                                                a.species,
                                                {.nquad = 2 * nmu, .nfourier = 1, .normalisation_tolerance = 1e-6},
-                                               gv,
+                                               gv.field,
+                                               gv.spectral_field,
+                                               gv.models,
                                                288.0,
                                                2.7);
 
@@ -379,7 +382,8 @@ void test_solar(const atmosphere& a, Numeric max_delta_tau) {
     p.direct_mu   = mu0;
     return p;
   }();
-  const auto v = vdisort::main_data_from_path(
+  const disort_test::model_surface ground{disort_test::lambertian{0.3}};
+  const auto                       v = vdisort::main_data_from_path(
       a.ray_path,
       a.atm_path,
       AtmSpectralField{},
@@ -388,7 +392,9 @@ void test_solar(const atmosphere& a, Numeric max_delta_tau) {
       0,
       a.species,
       {.nquad = 2 * nmu, .nfourier = aziorder + 1, .normalisation_tolerance = 1e-6, .beam_flux = flux, .beam_mu = mu0},
-      vdisort::lambertian_surface{.albedo = 0.3},
+      ground.field,
+      ground.spectral_field,
+      ground.models,
       288.0,
       2.7);
 

@@ -15,8 +15,8 @@
    the agreement of the half-size and full eigensolutions. */
 
 #include <legendre.h>
-#include <vdisort-brdf.h>
 #include <vdisort.h>
+#include <vdisort_surface.h>
 
 #include <algorithm>
 #include <format>
@@ -25,6 +25,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "../surface-models.h"
 #include "lab-frame.h"
 
 namespace {
@@ -101,7 +102,11 @@ Tensor4 radiance(vdisort::phase_matrix_data diffuse) {
       boundary(1),
       boundary(-1),
       rtepack::stokvec_matrix(NL, 0),
-      vdisort::brdf::lambertian_fourier_modes(0.3, 1, streams, streams, std::numeric_limits<Numeric>::quiet_NaN()),
+      vdisort::fourier_reflection(disort_test::model_surface{disort_test::lambertian{0.3}}.into(streams),
+                                  disort_test::surface_frequency,
+                                  1,
+                                  streams,
+                                  std::numeric_limits<Numeric>::quiet_NaN()),
       0.6,
       rtepack::stokvec{0.0, 0.0, 0.0, 0.0},
       0.3);

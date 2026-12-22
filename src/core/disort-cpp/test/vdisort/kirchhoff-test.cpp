@@ -15,20 +15,20 @@
    it once more reduced, and the radiance misses B by about the surface's
    albedo times its emissivity. */
 
-#include <disort-brdf.h>
 #include <disort.h>
+#include <disort_surface.h>
 #include <legendre.h>
-#include <vdisort-brdf.h>
 #include <vdisort.h>
+#include <vdisort_surface.h>
 
 #include <format>
-#include <functional>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 
+#include "../surface-models.h"
 #include "lab-frame.h"
 
 namespace {
@@ -44,7 +44,6 @@ const AscendingGrid tau{0.2, 0.7, 1.5};
 const AscendingGrid output_tau{0.0, 0.1, 0.2, 0.45, 0.7, 1.1, 1.5};
 const Vector        phi{0.0, 0.8, 2.6, 4.4};
 const Vector        user_mu{0.9, 0.33, 0.05, -0.05, -0.33, -0.9};  // upward with their downward partners
-const Vector        user_abs_mu{0.9, 0.33, 0.05, 0.05, 0.33, 0.9};
 constexpr Numeric   no_beam = std::numeric_limits<Numeric>::quiet_NaN();
 
 //! The cosines of the upward streams
@@ -54,9 +53,10 @@ Vector upward_streams() {
   return mu;
 }
 
-//! A surface's reflection from the streams into the given upward directions
-template <typename surface_reflection> using surface_model =
-    std::function<surface_reflection(const ConstVectorView& mu_out)>;
+struct named_surface {
+  std::string_view           name;
+  disort_test::model_surface surface;
+};
 
 //! The largest |radiance / B - 1| of the I component and |Q|, |U|, |V| / B
 struct deviation {
@@ -118,31 +118,28 @@ deviation disort_deviation(const disort::main_data& dis, const disort::surface_r
 }
 
 void test_disort() {
-  using namespace disort::brdf;
-  const Vector mu  = upward_streams();
-  const auto   raw = [&mu](const RawFunction& f) -> surface_model<disort::surface_reflection> {
-    return [&mu, f](const ConstVectorView& out) { return fourier_modes(f, NF, out, mu, no_beam); };
+  using namespace surface_scattering;
+  using disort_test::model_surface;
+  const Vector mu         = upward_streams();
+  const auto   reflection = [&mu](const model_surface& surface, const ConstVectorView& mu_out) {
+    return disort::fourier_reflection(surface.into(mu_out), disort_test::surface_frequency, NF, mu, no_beam);
   };
-  const std::vector<std::pair<std::string_view, surface_model<disort::surface_reflection>>> surfaces{
-      {"Lambertian A = 0.3",
-       [&mu](const ConstVectorView& out) { return lambertian_fourier_modes(0.3, NF, out, mu, no_beam); }},
-      {"Hapke (opposition hotspot)", raw(Hapke{})},
-      {"Cox-Munk, shadowed", raw(CoxMunk{.shadowing = true})},
-      {"RPV", raw(RPV{})},
-      {"Ross-Li", raw(RossLi{})},
-      {"Cox-Munk 0.7 / Lambertian A = 0.4",
-       [&mu](const ConstVectorView& out) {
-         return cox_munk_lambertian_fourier_modes(0.7, 0.4, 7.0, Complex{1.34, 0.0}, true, NF, out, mu, no_beam);
-       }},
-  };
-  for (const auto& [name, surface] : surfaces)
+
+  const model_surface lambertian{disort_test::lambertian{0.3}};
+  for (const auto& [name, surface] :
+       {named_surface{"Lambertian A = 0.3", lambertian},
+        named_surface{"Hapke (opposition hotspot)", model_surface{HapkeBRDF{}}},
+        named_surface{"Cox-Munk, shadowed", model_surface{CoxMunkBRDF{.wind_speed = 12.0}}},
+        named_surface{"RPV", model_surface{RPVBRDF{}}},
+        named_surface{"Ross-Li", model_surface{RossLiBRDF{}}},
+        named_surface{"Cox-Munk 0.7 / Lambertian A = 0.4",
+                      model_surface{CoxMunkBRDF{.wind_speed = 7.0}, 0.7, disort_test::lambertian{0.4}, 0.3}}})
     report(arts::format("DISORT, {}", name),
-           disort_deviation(disort_cavity(surface(mu), false), surface(user_abs_mu)),
+           disort_deviation(disort_cavity(reflection(surface, mu), false), reflection(surface, user_mu)),
            1e-12);
 
-  const auto& lambertian = surfaces[0].second;
   report_miss("DISORT, Lambertian A = 0.3, emission as the boundary",
-              disort_deviation(disort_cavity(lambertian(mu), true), lambertian(user_abs_mu)),
+              disort_deviation(disort_cavity(reflection(lambertian, mu), true), reflection(lambertian, user_mu)),
               0.1 * 0.3 * 0.7);
 }
 
@@ -190,13 +187,15 @@ vdisort::main_data vdisort_cavity(const vdisort::surface_reflection& surface, bo
     down[vdisort::cosine_mode, 0, i] = {B, 0.0, 0.0, 0.0};
   }
   if (emission_as_boundary) {
-    // The emission B (e_I - sum_j R_ij e_I) on the streams, R the solver's reflection of mode 0
+    // The emission B (e_I - sum_j R_ij e_I) on the streams, R the solver's reflection of mode 0, which a mirror lacks
     Vector mu(N), W(N);
     Legendre::PositiveDoubleGaussLegendre(mu, W);
-    const auto R = surface.brdf()[vdisort::cosine_mode, 0];
     for (Index i = 0; i < N; i++) {
       rtepack::stokvec reflected{};
-      for (Index j = 0; j < N; j++) reflected += Constant::pi * W[j] * mu[j] * (R[i, j] * rtepack::stokvec{B, 0, 0, 0});
+      if (surface.modes() > 0)
+        for (Index j = 0; j < N; j++)
+          reflected += Constant::pi * W[j] * mu[j] *
+                       (surface.brdf()[vdisort::cosine_mode, 0, i, j] * rtepack::stokvec{B, 0, 0, 0});
       if (surface.has_specular()) reflected += surface.specular()[i] * rtepack::stokvec{B, 0, 0, 0};
       up[vdisort::cosine_mode, 0, i] -= reflected;
     }
@@ -230,32 +229,30 @@ deviation vdisort_deviation(const vdisort::main_data& v, const vdisort::surface_
 }
 
 void test_vdisort() {
-  using namespace vdisort::brdf;
-  const Vector                                                                               mu = upward_streams();
-  const std::vector<std::pair<std::string_view, surface_model<vdisort::surface_reflection>>> surfaces{
-      {"Lambertian A = 0.3",
-       [&mu](const ConstVectorView& out) { return lambertian_fourier_modes(0.3, NF, out, mu, no_beam); }},
-      {"Fresnel n = 3 + 0.2i (specular)",
-       [&mu](const ConstVectorView& out) { return fresnel_fourier_modes(Complex{3.0, 0.2}, NF, out, mu, no_beam); }},
-      {"Cox-Munk n = 1.34 + 0.01i, shadowed",
-       [&mu](const ConstVectorView& out) {
-         return cox_munk_fourier_modes(5.0, Complex{1.34, 0.01}, true, NF, out, mu, no_beam, 100);
-       }},
-      {"Fresnel 0.6 / Lambertian A = 0.3",
-       [&mu](const ConstVectorView& out) {
-         return fresnel_lambertian_fourier_modes(0.6, 0.3, Complex{2.0, 0.5}, NF, out, mu, no_beam);
-       }},
-      {"Hapke, depolarizing",
-       [&mu](const ConstVectorView& out) { return hapke_fourier_modes(1.0, 0.06, 0.6, NF, out, mu, no_beam, 100); }},
+  using namespace surface_scattering;
+  using disort_test::model_surface;
+  const Vector mu         = upward_streams();
+  const auto   reflection = [&mu](const model_surface& surface, const ConstVectorView& mu_out) {
+    return vdisort::fourier_reflection(surface.into(mu_out), disort_test::surface_frequency, NF, mu, no_beam);
   };
-  for (const auto& [name, surface] : surfaces)
+
+  const model_surface fresnel{disort_test::fresnel{Complex{3.0, 0.2}}};
+  for (const auto& [name, surface] :
+       {named_surface{"Lambertian A = 0.3", model_surface{disort_test::lambertian{0.3}}},
+        named_surface{"Fresnel n = 3 + 0.2i (specular)", fresnel},
+        named_surface{"Cox-Munk n = 1.34 + 0.01i, shadowed",
+                      model_surface{CoxMunkBRDF{.refractive_index = Complex{1.34, 0.01}}}},
+        named_surface{"Fresnel 0.6 / Lambertian A = 0.3",
+                      model_surface{disort_test::fresnel{Complex{2.0, 0.5}}, 0.6, disort_test::lambertian{0.3}, 0.4}},
+        named_surface{"Hapke, depolarizing", model_surface{HapkeBRDF{}}},
+        named_surface{"RPV, depolarizing", model_surface{RPVBRDF{}}},
+        named_surface{"Ross-Li, depolarizing", model_surface{RossLiBRDF{}}}})
     report(arts::format("VDISORT, {}", name),
-           vdisort_deviation(vdisort_cavity(surface(mu), false), surface(user_abs_mu)),
+           vdisort_deviation(vdisort_cavity(reflection(surface, mu), false), reflection(surface, user_mu)),
            1e-12);
 
-  const auto& fresnel = surfaces[1].second;
   report_miss("VDISORT, Fresnel n = 3 + 0.2i, emission as the boundary",
-              vdisort_deviation(vdisort_cavity(fresnel(mu), true), fresnel(user_abs_mu)),
+              vdisort_deviation(vdisort_cavity(reflection(fresnel, mu), true), reflection(fresnel, user_mu)),
               1e-2);
 }
 }  // namespace

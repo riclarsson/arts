@@ -2,8 +2,7 @@
 
 * The streams: polradtran.get_quadrature, which closed-form.rt3.py checks.
 * Gas-only layers over a Fresnel surface: ARTS's linear-in-tau transmission
-  (rtepack.tran), Planck (physics.planck) and Fresnel reflection
-  (vdisort.fresnel_reflection).
+  (rtepack.tran), Planck (physics.planck) and the Fresnel equations.
 * A particle layer with lower-triangular K: a table of the exact solution.
 * Isothermal Kirchhoff with ARTS's Rayleigh phase matrix: I = B, Q = 0.
 
@@ -32,13 +31,20 @@ def planck(t):
     return arts.physics.planck(FREQUENCY, t)
 
 
+def fresnel_reflectance(mu, n):
+    """The Fresnel reflection matrix of [I, Q] by a surface of index n under a medium of index 1"""
+    s = np.sqrt(n**2 - 1 + mu**2)
+    v, h = abs((n**2 * mu - s) / (n**2 * mu + s))**2, abs((mu - s) / (mu + s))**2
+    return np.array([[v + h, v - h], [v - h, v + h]]) / 2
+
+
 def gas_references(mu):
     """Down and up [level, mu, 2] for the 3 gas-only layers over the Fresnel surface.
 
     Each layer is ARTS's linear-in-tau step, I_end = T (I_start - J_start) +
     L (J_start - J_end) + J_end with T and L of rtepack.tran and J = [B, 0].
-    The surface emits (1 - R) [B_s, 0] and reflects R [I_d, Q_d], R the
-    [I, Q] block of vdisort.fresnel_reflection.
+    The surface emits (1 - R) [B_s, 0] and reflects R [I_d, Q_d], R of
+    fresnel_reflectance.
     """
     nlay = len(GAS)
     dz = np.abs(np.diff(HEIGHT))
@@ -55,7 +61,7 @@ def gas_references(mu):
         down[0, i] = [planck(SKY), 0.0]
         for l in range(nlay):
             down[l + 1, i] = step(down[l, i], l, m, l, l + 1)
-        refl = np.asarray(arts.vdisort.fresnel_reflection(m, INDEX))[:2, :2]
+        refl = fresnel_reflectance(m, INDEX)
         up[nlay, i] = (np.array([1.0, 0.0]) - refl[:, 0]) * planck(SURFACE) + refl @ down[nlay, i]
         for l in reversed(range(nlay)):
             up[l, i] = step(up[l + 1, i], l, m, l + 1, l)

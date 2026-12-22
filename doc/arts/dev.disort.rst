@@ -142,7 +142,7 @@ Validation scope
 
 The scalar core is checked against published numerical reference values for
 the supported plane-parallel test problems, including arbitrary angles, fluxes,
-DFDT, delta-M corrections, physical BRDFs, conservative scattering, multilayer
+DFDT, delta-M corrections, physical surfaces, conservative scattering, multilayer
 continuity, and delta-M-plus.  The pseudo-spherical test case is intentionally
 unsupported.
 
@@ -228,12 +228,11 @@ the RT3 and RT4 builders and of the DISORT workspace methods:
 * With thermal emission, the source is ARTS's Planck function at the level
   temperatures, linear in optical depth within each layer, and the ground
   emits.  The sky is a blackbody at the sky temperature.
-* A Lambertian ground uses VDISORT's Lambertian modes and emits
-  ``[(1 - A) B, 0, 0, 0]``.
-* A Fresnel ground uses VDISORT's Fresnel modes, whose reflection is their
-  specular part R(mu), and emits ``B ([1, 0, 0, 0] - R[:, 0])``.  At an
-  upward user angle, VDISORT reflects the downward user-angle radiance at
-  the same cosine.  User angles must therefore come in up and down pairs.
+* The ground is that of the surface scattering models at the end of the path
+  (:doc:`dev.surface_scattering`), at the surface temperature.  Below a
+  specular model, VDISORT reflects the downward user-angle radiance into an
+  upward user angle of the same cosine.  User angles must therefore come in up
+  and down pairs.
 * A beam has the Stokes irradiance ``[F / mu0, 0, 0, 0]`` normal to it, with
   F its flux on the horizontal plane.  Its cosine must not be a stream.
 
@@ -281,7 +280,6 @@ VDISORT has DISORT's workspace layer, method for method.
   a lambda makes the VDISORT record from a DISORT record, and each DISORT
   record that VDISORT shares is followed by that call.  A new DISORT method
   gets its VDISORT counterpart by adding the call after it.
-* VDISORT also has Fresnel surface methods, which DISORT lacks.
 
 The settings and radiance types are in
 ``src/core/disort-cpp/vdisort_settings.h``.  Their conventions:
@@ -323,9 +321,9 @@ The settings and radiance types are in
   cosine system and [0, 0, U, V] in the sine system of mode 0.
 * The surface is held per frequency as data, as in DISORT: the Fourier
   reflection between the streams, the reflection of the sun's beam with the
-  cosine it was evaluated at, and a specular part (a mirror) or none.  The setter methods evaluate a surface model once for constant
-  parameters, again where the sun's zenith angle changes, and per frequency
-  for spectral ones; the solver's surface is allocated once, from the number
+  cosine it was evaluated at, and a specular part (a mirror) or none.  All of
+  it comes from the surface scattering models through ``fourier_reflection``
+  (:doc:`dev.surface_scattering`).  The solver's surface is allocated once, from the number
   of modes and whether there is a specular part, and the settings copy each
   frequency into it in place.  A solver with a beam refuses a surface
   evaluated for another beam cosine.

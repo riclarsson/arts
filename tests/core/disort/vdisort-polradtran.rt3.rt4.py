@@ -102,10 +102,13 @@ def solve(species, surface, nstokes, beam=None, phi=(0.0,)):
     ray_path, atm_path, spectral, propmat, species = path(species)
     freq_grid = A.AscendingGrid([FREQUENCY])
     kind, value = surface
-    surf = {
-        s: getattr(getattr(A, m), "LambertianSurface" if kind == "lambertian" else "FresnelSurface")(value)
-        for s, m in (("vdisort", "vdisort"), ("rt3", "polradtran"), ("rt4", "polradtran"))
-    }
+    ground = getattr(A.polradtran, "LambertianSurface" if kind == "lambertian" else "FresnelSurface")(value)
+    surf_field = A.SurfaceField()
+    surf_field.ellipsoid = [6.4e6, 6.4e6]
+    surf_field["value"], surf_field["imaginary part"] = np.real(value), np.imag(value)
+    surf_models = A.MapOfSurfaceScatteringModel()
+    surf_models.add("ground", A.LambertianSurfaceScatterer("value") if kind == "lambertian" else
+                    A.FresnelSurfaceScatterer("value", refractive_index_imag="imaginary part"))
     flux, mu0 = beam if beam else (0.0, 1.0)
     aziorder = 7 if beam else 0
     phi_rad = np.radians(phi)
@@ -120,7 +123,9 @@ def solve(species, surface, nstokes, beam=None, phi=(0.0,)):
             beam_flux=flux,
             beam_mu=mu0,
         ),
-        surf["vdisort"],
+        surf_field,
+        A.SurfaceSpectralField(),
+        surf_models,
         288.0,
         2.7,
     )
@@ -138,7 +143,7 @@ def solve(species, surface, nstokes, beam=None, phi=(0.0,)):
             max_delta_tau=MAX_DELTA_TAU,
             normalisation_tolerance=1e-6,
         ),
-        surf["rt3"],
+        ground,
         288.0,
         2.7,
     )
@@ -152,7 +157,7 @@ def solve(species, surface, nstokes, beam=None, phi=(0.0,)):
         p4 = A.rt4.problem_from_path(
             *args,
             A.rt4.PathSettings(nstokes=nstokes, nmu=NMU, max_delta_tau=MAX_DELTA_TAU),
-            surf["rt4"],
+            ground,
             288.0,
             2.7,
         )

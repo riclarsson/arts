@@ -1,8 +1,7 @@
 """DISORT and VDISORT above the surface models of *surf_models*.
 
-1. The Lambertian and the Fresnel model give the solver settings of the methods that
-   set these surfaces directly, also with the sun and a reflectivity that depends on
-   frequency.
+1. The Lambertian model gives the solver settings its reflectivity, also with the sun and
+   a reflectivity that depends on frequency, and the Fresnel model the Fresnel equations.
 2. The upward radiance above an absorbing atmosphere is that of a ray traced to the
    same *surf_models*, for every model and for a mix of them by surface masks.
 
@@ -85,11 +84,11 @@ ws.max_stepsize = 1001.0
 ws.lat, ws.lon = LAT, LON
 ws.ray_point.pos = [0.0, LAT, LON]
 
-# %% 1. The settings are those of the methods for a single surface
+# %% 1. The settings
 
 
-def settings(solver, sun, method, **kwargs):
-    """The surface of the solver's settings by a method"""
+def settings(solver, sun):
+    """The solver's settings with the surface of the models"""
     settings = getattr(arts, "VDisortSettings" if solver == "vdisort" else "DisortSettings")()
     settings.freq_grid = FREQS
     settings.quadrature_dimension = NQUAD
@@ -98,30 +97,42 @@ def settings(solver, sun, method, **kwargs):
     source = np.full(2, float(sun))
     settings.solar_source = source if solver == "disort" else source[:, None] * [1.0, 0.0, 0.0, 0.0]
     setattr(ws, f"{solver}_settings", settings)
-    getattr(ws, f"{solver}_settings{method}")(**kwargs)
+    getattr(ws, f"{solver}_settingsSurfaceScatteringModel")()
     return getattr(ws, f"{solver}_settings")
 
 
 set_masks(grass=1.0)
-for solver in ("disort", "vdisort"):
-    for sun in (False, True):
-        by_model = settings(solver, sun, "SurfaceScatteringModel")
-        by_method = settings(solver, sun, "SurfaceLambertian", value=GRASS)
-        for key in ("surface_brdf", "surface_beam_brdf", "surface_beam_mu") if sun else ("surface_brdf",):
-            model, method = np.asarray(getattr(by_model, key)), np.asarray(getattr(by_method, key))
-            if solver == "disort" and key != "surface_beam_mu":  # The method gives only the zeroth Fourier mode
-                method = np.concatenate([method, np.zeros_like(model[:, 1:])], axis=1)
-            np.testing.assert_allclose(model, method, atol=1e-13, err_msg=f"{key} of {solver}")
+for sun in (False, True):
+    # Only the mode 0 of the azimuth has a reflection: R_0 is the reflectivity in DISORT
+    scalar = settings("disort", sun)
+    expected = np.zeros((len(FREQS), NMODES, NQUAD // 2, NQUAD // 2))
+    expected[:, 0] = GRASS[:, None, None]
+    np.testing.assert_allclose(scalar.surface_brdf, expected, atol=1e-13)
+
+    # VDISORT has 2 / pi times that, from I to I in the cosine system
+    vector = settings("vdisort", sun)
+    stokes = np.zeros((len(FREQS), 2, *expected.shape[1:], 4, 4))
+    stokes[:, arts.vdisort.cosine_mode, ..., 0, 0] = 2 / np.pi * expected
+    np.testing.assert_allclose(vector.surface_brdf, stokes, atol=1e-13)
+
+    for solved in (scalar, vector):
+        np.testing.assert_allclose(solved.surface_beam_mu, np.cos(np.deg2rad(40.0)) if sun else np.nan)
+    if sun:  # From the sun as from any stream
+        np.testing.assert_allclose(scalar.surface_beam_brdf, expected[..., 0], atol=1e-13)
+        np.testing.assert_allclose(vector.surface_beam_brdf, stokes[..., 0, :, :], atol=1e-13)
 
 set_masks(soil=1.0)
-by_model = settings("vdisort", False, "SurfaceScatteringModel")
-by_method = settings("vdisort", False, "SurfaceFresnel", refractive_index_real=2.5)
-np.testing.assert_allclose(by_model.surface_specular, by_method.surface_specular, atol=1e-14)
-assert np.asarray(by_model.surface_brdf).size == 0
+s = np.sqrt(2.5**2 - 1 + MU**2)
+vertical = ((2.5**2 * MU - s) / (2.5**2 * MU + s))**2
+horizontal = ((MU - s) / (MU + s))**2
+specular = np.asarray(settings("vdisort", False).surface_specular)
+np.testing.assert_allclose(specular[..., 0, 0] + specular[..., 0, 1], [vertical] * 2, atol=1e-14)
+np.testing.assert_allclose(specular[..., 0, 0] - specular[..., 0, 1], [horizontal] * 2, atol=1e-14)
+assert np.asarray(settings("vdisort", False).surface_brdf).size == 0
 
 # DISORT reflects the mean of the vertical and the horizontal polarization
-scalar = settings("disort", False, "SurfaceScatteringModel")
-np.testing.assert_allclose(scalar.surface_specular, np.asarray(by_method.surface_specular)[..., 0, 0], atol=1e-14)
+scalar = settings("disort", False)
+np.testing.assert_allclose(scalar.surface_specular, [(vertical + horizontal) / 2] * 2, atol=1e-14)
 
 with tempfile.TemporaryDirectory() as path:
     scalar.savexml(f"{path}/settings.xml")

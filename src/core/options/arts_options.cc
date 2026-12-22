@@ -313,8 +313,6 @@ dielectric factor, and :math:`\beta` is the native return.
 )",
       .values_and_desc = {Value{"None", "No surface emission or scattering"},
                           Value{"Thermal", "Thermal emission, no scattering"},
-                          Value{"ThermalLambertian", "Thermal emission, Lambertian scattering"},
-                          Value{"Lambertian", "No surface emission, Lambertian scattering"},
                           Value{"ThermalSurfaceScatteringModel", "Thermal emission, scattering by *surf_models*"},
                           Value{"SurfaceScatteringModel", "No surface emission, scattering by *surf_models*"}},
   });

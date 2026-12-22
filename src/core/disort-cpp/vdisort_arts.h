@@ -5,8 +5,9 @@
 #include <path_point.h>
 #include <rtepack.h>
 #include <scattering_species.h>
-
-#include <variant>
+#include <surf.h>
+#include <surf_spectral_field.h>
+#include <surface_scattering_model.h>
 
 #include "vdisort.h"
 
@@ -123,21 +124,6 @@ fourier_optics legendre_fourier_optics(const CompactPlanarMuelmatConstVectorView
                                        const Vector&                              mu_in,
                                        Index                                      nfourier);
 
-//! A depolarizing Lambertian surface: vdisort::brdf::lambertian_fourier_modes, emission (Kirchhoff) [(1 - A) B, 0, 0, 0]
-struct lambertian_surface {
-  Numeric albedo{0.0};
-};
-
-/** A flat Fresnel surface under a medium of index 1: vdisort::brdf::fresnel_fourier_modes, emission (Kirchhoff)
- *  B ([1, 0, 0, 0] - R(mu)[:, 0]) with R the Fresnel reflection matrix of vdisort::brdf::Fresnel.
- *  The reflection is the specular part of the modes: at an upward user angle VDISORT reflects the downward
- *  user-angle radiance at the same angle, so user angles must come in up and down pairs. */
-struct fresnel_surface {
-  Complex refractive_index{1.0, 0.0};
-};
-
-using surface = std::variant<lambertian_surface, fresnel_surface>;
-
 //! The solver settings of main_data_from_path
 struct path_settings {
   //! Number of streams (both hemispheres), even
@@ -179,7 +165,10 @@ struct path_settings {
  * in optical depth within each layer ([c0, c1] in the global optical depth,
  * as disort_settingsLayerThermalEmissionLinearInTau), and the upward boundary
  * is the Planck radiance at surface_temperature, which VDISORT transmits
- * through the surface with 1 - R (Kirchhoff's emission).  The sky is an isotropic unpolarized blackbody at
+ * through the surface with 1 - R (Kirchhoff's emission).  The surface is that
+ * of surf_models, with the properties of surf_field and surf_spectral_field
+ * at the last point of ray_path, as horizontal ground (see
+ * fourier_reflection()).  The sky is an isotropic unpolarized blackbody at
  * sky_temperature (0 K for none).  With beam_flux > 0 the beam has the
  * Stokes irradiance [beam_flux / beam_mu, 0, 0, 0] normal to it and the
  * beam phase matrices come from scattering_optics() with mu_in = {-beam_mu}.
@@ -192,7 +181,9 @@ main_data main_data_from_path(const ArrayOfPropagationPathPoint& ray_path,
                               Index                              freq_index,
                               const ArrayOfScatteringSpecies&    scattering_species,
                               const path_settings&               settings,
-                              const surface&                     ground,
+                              const SurfaceField&                surf_field,
+                              const SurfaceSpectralField&        surf_spectral_field,
+                              const MapOfSurfaceScatteringModel& surf_models,
                               Numeric                            surface_temperature,
                               Numeric                            sky_temperature);
 }  // namespace vdisort

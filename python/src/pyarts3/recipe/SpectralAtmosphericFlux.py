@@ -76,6 +76,10 @@ class SpectralAtmosphericFlux:
 
         self.ws.surf_fieldPlanet(option="Earth")
         self.ws.surf_field["t"] = surf_temperature
+        self.ws.surf_models = pyarts.arts.MapOfSurfaceScatteringModel()
+        self.ws.surf_models.add(
+            "ground", pyarts.arts.LambertianSurfaceScatterer("reflectivity")
+        )
         self.ws.abs_bandsSelectFrequencyByLine(fmin=40e9)
 
         self.ws.atm_fieldRead(
@@ -161,8 +165,9 @@ class SpectralAtmosphericFlux:
         self.ws.disort_settingsCosmicMicrowaveBackgroundRadiation()
         # The surface reflects the sun, so the sun is set first
         self.ws.disort_settingsSetSun(ray_point=self.ws.ray_path[-1])
-        self.ws.disort_settingsSurfaceLambertian(
-            value=self.visible_surf_reflectivity
+        self.ws.surf_field["reflectivity"] = self.visible_surf_reflectivity
+        self.ws.disort_settingsSurfaceScatteringModel(
+            ray_point=self.ws.ray_path[-1]
         )
         self.ws.disort_settingsNoSingleScatteringAlbedo()
         self.ws.disort_settingsNoFractionalScattering()

@@ -48,6 +48,9 @@ class HorizontalSurface {
                     Numeric                            lon,
                     const ConstVectorView&             mu_out);
 
+  //! The number of reflected directions
+  [[nodiscard]] Index directions() const { return za_out.size(); }
+
   //! Whether there is a diffuse part
   [[nodiscard]] bool diffuse() const { return has_diffuse; }
 

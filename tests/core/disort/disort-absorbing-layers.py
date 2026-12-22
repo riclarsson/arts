@@ -24,9 +24,14 @@ COS = np.cos(np.arange(NMODES)[:, None] * (PHI - PHI0))  # [mode, azimuth]
 ATTENUATION = np.exp(-DEPTHS[:, None] / MU)  # [depth, stream]
 
 
-def brdf(mu_out, mu_in, azimuth):
-    """A BRDF per steradian of three Fourier modes"""
+def reflection(mu_out, mu_in, azimuth):
+    """A reflection per steradian of three Fourier modes"""
     return (0.5 + 0.4 * mu_out * mu_in * np.cos(azimuth) + 0.2 * mu_in * np.cos(2 * azimuth)) / np.pi
+
+
+def reflection_modes(mu_in):
+    """Its Fourier modes from a direction into the streams, which are pi times the terms above [mode, stream]"""
+    return np.stack([np.full(N, 0.5), 0.4 * MU * mu_in, np.full(N, 0.2 * mu_in)])
 
 
 def solve(omega=np.zeros(3), sun=0.0, asymmetry=np.zeros(3), **kwargs):
@@ -42,10 +47,10 @@ np.testing.assert_allclose(down, np.einsum("mp,mi,di->dpi", COS, from_above, ATT
 
 # %% 2. The sun that a rough surface reflects
 
-surface = arts.disort.fourier_modes(brdf, NMODES, MU, MU, MU0)
+surface = arts.disort.SurfaceReflection(np.stack([reflection_modes(m) for m in MU], axis=-1), reflection_modes(MU0), MU0)
 up = np.asarray(solve(sun=SUN, surface=surface).u(DEPTHS, PHI))[..., :N]
 irradiance = SUN * MU0 * np.exp(-TAU[-1] / MU0)
-expected = irradiance * brdf(MU, MU0, (PHI - PHI0)[:, None]) * np.exp(-(TAU[-1] - DEPTHS[:, None, None]) / MU)
+expected = irradiance * reflection(MU, MU0, (PHI - PHI0)[:, None]) * np.exp(-(TAU[-1] - DEPTHS[:, None, None]) / MU)
 np.testing.assert_allclose(up, expected, rtol=0, atol=1e-12)
 
 # %% 3. Between layers that scatter

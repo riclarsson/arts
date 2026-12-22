@@ -781,26 +781,25 @@ fixed incident direction :math:`-\mu_0`.
 Surface reflection
 ******************
 
-The lower boundary uses Fourier coefficients of a bidirectional reflectance
-distribution function (BRDF).  For a scalar raw BRDF
-:math:`\rho(\mu,\mu',\Delta\phi)` in inverse steradians, the helper used by the
-core defines
+The lower boundary uses the Fourier coefficients in azimuth of the surface's
+reflection, which :doc:`concept.surface_scattering` describes.  The solvers have
+no surface of their own.  With the reflection of intensity into intensity
+:math:`\rho(\mu,\mu',\Delta\phi)` in inverse steradians, those of DISORT are
 
 .. math::
 
    R_m(\mu,\mu') = (2-\delta_{m0})
       \int_0^\pi \rho(\mu,\mu',\varphi)\cos(m\varphi)\,\mathrm d\varphi.
 
-Consequently a Lambertian BRDF :math:`A/\pi` produces :math:`R_0=A`.  The
-azimuth integral is evaluated by Gauss--Legendre quadrature.  Hapke, Cox--Munk,
-RPV, and Ross--Li raw scalar models use this same transformation.
+Consequently Lambertian reflection :math:`A/\pi` produces :math:`R_0=A`.  The
+azimuth integral is evaluated by Gauss--Legendre quadrature, for all surfaces.
 
 Scalar DISORT applies the corresponding diffuse-reflection quadrature and
 direct-beam reflection in the lower boundary equation.  VDISORT generalizes
 each Fourier coefficient to a :math:`4\times4` Mueller operator and retains a
 cosine and sine operator for each mode.  The core applies the angular
-quadrature weights exactly once; the surface therefore holds the Fourier BRDF
-or Mueller-BRDF coefficients themselves, without a quadrature weight folded
+quadrature weights exactly once; the surface therefore holds the Fourier
+coefficients themselves, without a quadrature weight folded
 into them.
 
 *The surface as data.*  The solver is given the surface already evaluated, as
@@ -816,13 +815,10 @@ supplies with them.  A surface's shapes are fixed when it is created, and its
 data is replaced in place: the solver's surface is allocated once and
 overwritten for each frequency without reallocation.
 
-In the solver settings the surface is held this way for every frequency.  The
-setting methods evaluate a surface model on the streams, and its beam
-reflection at the sun's zenith angle, so the sun must be set before the
-surface.  A model with the same parameters at every frequency is evaluated
-once, and again only where the sun's zenith angle changes; a spectral model is
-evaluated for each frequency.  The azimuth integral samples the raw BRDF once
-per quadrature node and accumulates every Fourier mode from those samples.
+In the solver settings the surface is held this way for every frequency.  Its
+beam reflection is that at the sun's zenith angle, so the sun must be set before
+the surface.  The azimuth integral samples the reflection once per quadrature node
+and accumulates every Fourier mode from those samples.
 
 For positive outgoing and incident quadrature streams, VDISORT assembles the
 actual bottom reflection matrix as
@@ -848,73 +844,15 @@ The separately assembled reflected direct-beam vector is
 These are the :math:`\boldsymbol{\mathcal R}_m` and
 :math:`\boldsymbol d_m` objects used in the global bottom row below.
 
-The scalar core provides Hapke, Cox--Munk, RPV, Ross--Li, and exact Lambertian
-operators, and takes the reflectance of a mirror.  The vector core provides a polarized Cox--Munk operator, an ideal
-flat-interface Fresnel operator, and an exact fully depolarizing Lambertian
-operator.  For the latter, only the :math:`I\leftarrow I` element of combined
-cosine mode zero is nonzero.  In the raw VDISORT normalization its value is
-:math:`2A/\pi`; the factors in the boundary quadrature above recover the
-hemispherical Lambertian albedo :math:`A`.
+A surface that reflects only the intensity, such as a Lambertian one, has only the
+:math:`I\leftarrow I` element.  In the normalization of VDISORT, Lambertian
+reflection has the value :math:`2A/\pi` in the combined cosine mode zero; the
+factors in the boundary quadrature above recover the hemispherical albedo
+:math:`A`.  Such a surface gives VDISORT the intensity of DISORT exactly.  From
+any surface, the scalar solver takes the element :math:`M_{00}`.
 
-The remaining scalar empirical models do not define a unique polarized
-surface.  They can be embedded consistently as fully depolarizing operators by
-placing the scalar BRDF in :math:`M_{00}` and setting every other Mueller
-element to zero.  VDISORT provides this embedding for Hapke, RPV, and Ross--Li;
-their physical scalar kernels are shared with DISORT, while only the Fourier
-normalization adapter differs.  The embedding preserves scalar DISORT exactly,
-but it is not a physical polarized Hapke, RPV, or Ross--Li model.  A genuinely
-polarized catalogue requires selecting a published Mueller extension and its
-reference-plane conventions for each model; it cannot be inferred from the
-scalar BRDF alone.
-
-The physical Cox--Munk microfacet calculation is shared.  It computes one
-slope-probability/geometric factor and the two complex Fresnel amplitude
-coefficients.  The refractive index may itself be complex.  Its imaginary
-part describes absorption in the reflecting material and changes the surface
-Mueller matrix; it is not atmospheric extinction and therefore does not alter
-``tau_arr``.  Absorption by a volume above the boundary must be represented in
-that volume's optical depth separately.  Scalar DISORT multiplies the factor by
-
-.. math::
-
-   \frac{|r_v|^2+|r_h|^2}{2},
-
-which is exactly the :math:`M_{00}` element used by VDISORT.  VDISORT alone
-constructs and rotates the remaining Mueller elements, by the facet reflection
-of :ref:`Sec Polarization reflection`.  Thus the scalar path
-does not pay for a :math:`4\times4` Mueller matrix or its reference-frame
-rotations, while both paths retain identical optics, shadowing, and treatment
-of total internal reflection.
-
-The two exact Lambertian surfaces remain deliberately separate.  The common
-physical value is :math:`A/\pi`, but the solvers' normalizations differ:
-scalar DISORT holds :math:`R_0=A`, whereas VDISORT holds
-:math:`R^{c,0}_{00}=2A/\pi` before applying its boundary factor :math:`\pi`.
-Each is evaluated directly in its solver's normalization, once, when the
-surface is evaluated, so there is no conversion at solve time.  Likewise, scalar Fourier projection evaluates one real cosine
-series using reflection symmetry; polarized projection must retain full-circle
-Mueller-valued cosine and sine series.  Reusing the polarized projector for
-scalar DISORT would do substantially more setup work without changing its
-answer.
-
-Surface operators can be combined *after* Fourier projection.  If models
-:math:`a` and :math:`b` have mode operators
-:math:`\boldsymbol R^{am}_a` and :math:`\boldsymbol R^{am}_b`, their weighted
-combination is simply
-
-.. math::
-
-   \boldsymbol R^{am}_{\mathrm{mix}}
-      =w_a\boldsymbol R^{am}_a+w_b\boldsymbol R^{am}_b.
-
-The same sum is applied to the direct-beam reflections, so both surfaces must
-be evaluated on the same directions and for the same beam cosine.  Missing
-higher modes are zero, so an azimuth-independent Lambertian operator can be mixed directly
-with a multi-mode surface.  Named factories provide Cox--Munk/Lambertian
-mixtures in both cores and ideal-Fresnel/Lambertian mixtures in VDISORT; the
-generic combiner permits other pairs and repeated composition.  The named
-factories use complementary fractions, whereas the generic weights need not
-sum to one.
+A sum of reflections has the sum of their Fourier coefficients, also from the
+direct beam, so the models of a surface are weighted before the projection.
 
 A flat mirror, such as an ideal Fresnel surface, is a directional delta
 distribution, so both solvers represent it by a specular part rather than a
@@ -931,15 +869,14 @@ as a scalar DISORT kernel, so the boundary quadrature adds
 :math:`R(\mu_i)` to the diagonal of the reflection operator of every mode.  An
 upward user direction :math:`\mu` needs the downward radiance at :math:`-\mu`.
 DISORT computes it itself; for VDISORT the caller must request that direction
-too.  Mixing sums the specular parts with the same weights as the kernels.
+too.
 
 The reflected direct beam would be an upward beam, which the solvers cannot
-represent, so a surface with a specular part refuses a beam.  Mixing it with
-Lambertian reflection does not remove this limitation.  A Cox--Munk/Lambertian
-mixture supplies a finite-width specular lobe and is therefore the
-beam-compatible choice.
+represent, so a surface with a specular part refuses a beam, also if it has a
+diffuse part.  A rough surface such as the Cox--Munk sea has a specular lobe of
+finite width instead, which reflects the beam.
 
-*Surface scattering models.*  The models of :doc:`concept.surface_scattering`
+*Conventions of the surface models.*  The models of :doc:`concept.surface_scattering`
 give a dimensionless BRDF matrix :math:`\boldsymbol f`, which is :math:`\pi`
 times the BRDF per steradian, for a line of sight along which the incident
 radiation is seen.  This line of sight is opposite to the propagation of the
@@ -950,9 +887,8 @@ incident radiation, so that with the scattered direction at azimuth zero
    \boldsymbol\rho(\mu,\mu',\Delta\phi)
      =\frac{1}{\pi}\,\boldsymbol f(\theta,\theta',\Delta\phi+180^\circ).
 
-The diffuse models are expanded in Fourier modes as the raw kernels above, and
-the specular ones are the specular part.  The scalar solver takes the element
-:math:`M_{00}` of both.  The ground of a plane-parallel solver is horizontal,
+The diffuse models are expanded in Fourier modes, and the specular ones are the
+specular part.  The ground of a plane-parallel solver is horizontal,
 so the slope of the surface has no part in it.
 
 Surface emission

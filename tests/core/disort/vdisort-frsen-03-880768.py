@@ -269,10 +269,19 @@ def test_figure_3_cox_munk_reflection():
     mu0 = np.cos(np.deg2rad(30.0))
     phase = _empty_phase(nfourier, 1, nquad)
     streams = np.asarray(arts.math.pdleggauss(nquad)[0])
-    modes = arts.vdisort.cox_munk_fourier_modes(
-        wind_speed=5.0,
-        refractive_index=1.34,
-        shadowing=True,
+    models = arts.MapOfSurfaceScatteringModel()
+    models.add("sea", arts.CoxMunkSurfaceScatterer("wind speed", "refractive index"))
+    field = arts.SurfaceField()
+    field.ellipsoid = [6.4e6, 6.4e6]
+    field["wind speed"] = 5.0
+    field["refractive index"] = 1.34
+    modes = arts.vdisort.SurfaceReflection.from_surf_models(
+        models,
+        field,
+        arts.SurfaceSpectralField(),
+        lat=0.0,
+        lon=0.0,
+        freq=6e14,
         number_of_modes=nfourier,
         mu_out=streams,
         mu_in=streams,
@@ -304,7 +313,7 @@ def test_figure_3_cox_munk_reflection():
                 mu0
                 * (
                     np.asarray(
-                        arts.vdisort.cox_munk_reflection(
+                        arts.CoxMunkSurfaceScatterer.brdf(
                             out_mu, mu0, phi, 5.0, 1.34, True
                         )
                     )

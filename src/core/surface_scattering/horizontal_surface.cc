@@ -13,6 +13,9 @@ namespace surface_scattering {
 namespace {
 //! Zenith angles [deg] from their cosines
 Vector zenith_angles(const ConstVectorView& mu) {
+  if (const auto bad = stdr::find_if_not(mu, [](Numeric x) { return x > 0.0 and x <= 1.0; }); bad != mu.end())
+    arts::user_error("The cosines of the directions to and from a surface must be in (0, 1], but one is {}.", *bad);
+
   Vector out(mu.size());
   stdr::transform(mu, out.begin(), [](Numeric x) { return Conversion::acosd(x); });
   return out;

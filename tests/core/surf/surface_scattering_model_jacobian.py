@@ -56,10 +56,27 @@ GREY = {
     "mirror": ([0.3, 0.2, 0.4, 0.5], 1e-6),
     "sea": ([1.5, 1.3, 1.4, 1.6], 1e-6),
     "rock": ([0.0, 0.0, 0.0, 0.0], 1e-6),
+    "soil": ([0.4, 0.5, 0.6, 0.3], 1e-6),
+    "canopy": ([0.6, 0.4, 0.5, 0.7], 1e-6),
+    "crops": ([0.5, 0.7, 0.4, 0.6], 1e-6),
+    "waves": ([0.7, 0.6, 0.8, 0.5], 1e-6),
+    "soil amplitude": ([1.0, 0.8, 0.9, 1.1], 1e-6),
+    "soil width": ([0.06, 0.08, 0.10, 0.07], 1e-6),
+    "soil albedo": ([0.6, 0.5, 0.7, 0.4], 1e-6),
+    "canopy rho0": ([0.027, 0.03, 0.04, 0.02], 1e-6),
+    "canopy kappa": ([0.647, 0.7, 0.6, 0.8], 1e-6),
+    "canopy asymmetry": ([-0.169, -0.1, -0.2, 0.1], 1e-6),
+    "canopy hotspot": ([0.1, 0.2, 0.15, 0.3], 1e-6),
+    "crops isotropic": ([0.091, 0.1, 0.08, 0.12], 1e-6),
+    "crops volumetric": ([0.02, 0.03, 0.04, 0.01], 1e-6),
+    "crops geometric": ([0.01, 0.02, 0.005, 0.015], 1e-6),
+    "crops hotspot angle": ([1.5, 2.0, 3.0, 2.5], 1e-4),
 }
 SPECTRAL = {
     "grass reflectivity": ([0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45], 1e-6),
     "ice refractive index": ([1.70, 1.75, 1.80, 1.85, 1.60, 1.65, 1.55, 1.50], 1e-6),
+    "waves refractive index": ([5.0, 5.5, 6.0, 6.5, 4.0, 4.5, 3.5, 3.0], 1e-6),
+    "waves absorption": ([2.5, 2.4, 2.3, 2.2, 2.0, 1.8, 1.6, 1.4], 1e-6),
 }
 
 ws = pyarts.Workspace()
@@ -86,6 +103,11 @@ models.add("grass", arts.LambertianSurfaceScatterer("grass reflectivity"))
 models.add("rock", arts.LambertianSurfaceScatterer("rock reflectivity"))
 models.add("ice", arts.FresnelSurfaceScatterer("ice refractive index"))
 models.add("mirror", arts.FlatScalarSurfaceScatterer("mirror reflectivity"))
+models.add("soil", arts.HapkeSurfaceScatterer("soil amplitude", "soil width", "soil albedo"))
+models.add("canopy", arts.RPVSurfaceScatterer("canopy rho0", "canopy kappa", "canopy asymmetry", "canopy hotspot"))
+models.add("crops", arts.RossLiSurfaceScatterer(
+    "crops isotropic", "crops volumetric", "crops geometric", "crops hotspot angle"))
+models.add("waves", arts.CoxMunkSurfaceScatterer("wind speed", "waves refractive index", "waves absorption"))
 models.add("sea", arts.TessemSurfaceScatterer(
     *(arts.TessemNN.from_ascii(os.path.join(data, f"tessem_sav_net_{pol}.txt")) for pol in "HV")))
 
@@ -152,7 +174,7 @@ for weighting in ("Average", "Maximum"):
     rad, jac = radiance(keys)
     assert np.all(rad[:, 0] > 0.0)
 
-    fig, axes = plt.subplots(3, 4, figsize=(14, 9), layout="constrained")
+    fig, axes = plt.subplots(4, 7, figsize=(22, 12), layout="constrained")
     start = 0
     for key, ax in zip(keys, axes.flat):
         reference = perturbed(key)

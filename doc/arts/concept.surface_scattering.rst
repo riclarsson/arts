@@ -70,8 +70,19 @@ Lambertian (diffuse)
   Only the intensity is scattered and emitted: the surface depolarizes what it
   reflects.
 
+Hapke, RPV and Ross-Li (diffuse)
+  Land surfaces, of which only the intensity is scattered:
+  :math:`\mathbf{BRDF}_\text{diffuse} = \pi\,\mathrm{diag}(\rho, 0, 0, 0)` with
+  the BRDF :math:`\rho` per steradian in `Reflection by land`_.
+
+Cox-Munk (diffuse)
+  The rough sea, which polarizes what it reflects:
+  :math:`\mathbf{BRDF}_\text{diffuse} = \pi\,\boldsymbol\rho` with the BRDF matrix
+  :math:`\boldsymbol\rho` per steradian in `Reflection by the rough sea`_.
+
 Fresnel (specular)
-  Specular reflection from a medium of real refractive index :math:`n_2(\nu)`
+  Specular reflection from a medium of refractive index :math:`n_2(\nu)`, which
+  is complex if the medium absorbs,
   under an incident medium of index :math:`n_1`, computed from the Fresnel
   amplitude reflectances :math:`R_v, R_h` at the incidence angle:
 
@@ -119,12 +130,113 @@ leaves the specular pair empty and vice versa — so a Lambertian and a specular
 model can be blended at the same point without interference: their
 contributions simply add in different tensor channels.
 
+The emissivity of the land surfaces and of the rough sea is what they do not
+reflect of isotropic radiation,
+
+.. math::
+
+  \boldsymbol{\varepsilon}_\text{diffuse}(\Omega_\text{out})
+    = \mathbf{I}_4 - \int \boldsymbol\rho(\Omega_\text{in}, \Omega_\text{out})
+      \cos\theta_\text{in}\,\mathrm{d}\Omega_\text{in},
+
+where the land surfaces have only the element of the intensity.
+
+Reflection by land
+******************
+
+The BRDFs of land surfaces are functions of the cosines :math:`\mu` and
+:math:`\mu'` of the angles between the surface normal and the reflected and the
+incoming ray, and of the azimuth :math:`\phi` between the propagation of the two.
+All have a peak in the direction back to the source, the hot spot, where the
+surface hides its own shadows.  There, the phase angle :math:`\alpha` between the
+two rays is zero:
+
+.. math::
+
+  \cos\alpha = \mu\mu' - \sqrt{1-\mu^2}\sqrt{1-\mu'^2}\cos\phi .
+
+Hapke
+  A soil of particles with the single-scattering albedo :math:`w` and an
+  opposition effect of the amplitude :math:`B_0` and the width :math:`h`:
+
+  .. math::
+
+    \rho = \frac{w}{4\pi(\mu+\mu')}
+      \left[\left(1 + \frac{B_0 h}{h+\tan(\alpha/2)}\right)
+      \left(1+\tfrac12\cos\alpha\right) + H(\mu)H(\mu') - 1\right],
+    \qquad
+    H(\mu) = \frac{1+2\mu}{1+2\mu\sqrt{1-w}} .
+
+Rahman-Pinty-Verstraete (RPV)
+  An empirical form for soil and vegetation, of the amplitude :math:`\rho_0`, the
+  exponent :math:`k`, the asymmetry :math:`g` and the hot spot :math:`h`:
+
+  .. math::
+
+    \rho = \rho_0 \left[\mu\mu'(\mu+\mu')\right]^{k-1}
+      \frac{1-g^2}{\left(1+g^2+2g\cos\alpha\right)^{3/2}}
+      \left(1 + \frac{1-h}{1+G}\right),
+    \qquad
+    G^2 = \tan^2\theta + \tan^2\theta' + 2\tan\theta\tan\theta'\cos\phi .
+
+Ross-Li
+  Vegetation as the weighted sum of isotropic reflection and two kernels:
+
+  .. math::
+
+    \rho = f_\text{iso} + f_\text{vol} K_\text{vol} + f_\text{geo} K_\text{geo} .
+
+  The volumetric (Ross-Thick) kernel is that of a dense canopy of leaves, with a
+  hot spot of the angular width :math:`\alpha_0`:
+
+  .. math::
+
+    K_\text{vol} = \frac{4}{3\pi}
+      \frac{\left(\tfrac\pi2-\alpha\right)\cos\alpha+\sin\alpha}{\mu+\mu'}
+      \left(1+\frac{1}{1+\alpha/\alpha_0}\right) - \frac13 .
+
+  The geometric (reciprocal Li-Sparse) kernel :math:`K_\text{geo}` is that of the
+  shadows of sparse crowns on the ground.  The sum is zero where it would be
+  negative.
+
+These are the forms used by DISORT 4.
+
+Reflection by the rough sea
+***************************
+
+The model of Cox and Munk is a sea of flat facets, each of which is a mirror.
+The facet that mirrors the incoming ray into the outgoing one has its normal
+along the bisector of the two directions, at the angle :math:`\theta_n` to the
+vertical.  The wind sets how many facets have this slope:
+
+.. math::
+
+  \boldsymbol\rho = \frac{S}{4\mu\mu'\cos^4\theta_n}
+    \frac{\exp\left(-\tan^2\theta_n/\sigma^2\right)}{\pi\sigma^2}
+    \,\mathbf{M}(R_v, R_h),
+  \qquad
+  \sigma^2 = 0.003 + 0.00512\,v,
+
+with the wind speed :math:`v` in m/s.  :math:`\mathbf{M}` is the Fresnel
+reflectance of the facet at its own incidence angle.  The plane of incidence of a
+facet is not vertical, so the matrix is turned to the polarization bases of the
+two rays (see :ref:`Sec Polarization reflection`), and unpolarized light gets both
+:math:`Q` and :math:`U`.
+
+The factor :math:`S \le 1` is the part of the facets that no other facet shadows.
+It matters where one of the rays is close to the horizon.  Without shadowing,
+:math:`S = 1`.
+
+The refractive index may be complex.  Its imaginary part describes the absorption
+by the water, which changes the phase between the two polarizations and couples
+:math:`U` and :math:`V`.
+
 Units convention
 ****************
 
 The stored BRDFs are *dimensionless scattering kernels*, not physical BRDFs
-in :math:`[\mathrm{sr}^{-1}]`: the physical Lambertian BRDF would be
-:math:`r/\pi`, but ARTS stores just :math:`r`.  Consistently, the angular
+in :math:`[\mathrm{sr}^{-1}]`, which they are :math:`\pi` times: the physical
+Lambertian BRDF would be :math:`r/\pi`, but ARTS stores just :math:`r`.  Consistently, the angular
 quadrature weights are *raw multipliers* — the scattering methods insert no
 geometric factors themselves.  For physical flux conservation the weights must
 therefore carry the projected solid angle factor :math:`\cos(\theta_\text{in})

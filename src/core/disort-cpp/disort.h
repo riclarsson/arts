@@ -46,8 +46,8 @@ struct fluxes {
 
 /** A surface's reflection into upward directions, in DISORT's Fourier convention.
  *
- * brdf [NBRDF, n_out, N]: the Fourier modes R_m(mu_o, mu_j) of the BRDF (see
- *   brdf::fourier_modes), m < NBRDF, from the downward streams of cosine mu_j
+ * brdf [NBRDF, n_out, N]: the Fourier modes R_m(mu_o, mu_j) of the diffuse
+ *   reflection, m < NBRDF, from the downward streams of cosine mu_j
  *   into the upward directions of cosine mu_o, without the solver's quadrature
  *   factor (1 + delta_m0) W_j mu_j.  Higher modes reflect nothing.
  * beam_brdf [NBRDF, n_out]: R_m(mu_o, mu0) from the direct beam, at the beam
@@ -69,8 +69,8 @@ struct fluxes {
  * On the solver's upward streams (n_out = N) it is main_data's surface, which
  * the settings set for each frequency.  At user directions it is the
  * reflection u_user() needs there: like() makes one for the modes, streams,
- * beam and specular part of the solver's surface, or brdf:: evaluates a
- * surface model there.
+ * beam and specular part of the solver's surface.  fourier_reflection() (see
+ * disort_surface.h) gives that of surface models at either.
  */
 class surface_reflection {
   Tensor3 kernel{};       // [NBRDF, n_out, N]

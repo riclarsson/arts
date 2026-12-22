@@ -31,8 +31,8 @@ or the existing synthetic scalar-limit tests does not count as a port.
 | 11 | a–b | ported | The homogeneous layer and its identical three-layer subdivision agree at all four requested depths for every arbitrary-angle radiance and for direct, diffuse-down, upward, and `DFDT` fluxes. Q, U, and V remain zero in both representations. |
 | 12 | a–b | ported | The optically thick homogeneous atmosphere and its identical three-layer subdivision use the same scalar delta-M transport without an absorption cutoff. All corrected arbitrary-angle radiances and direct, diffuse-down, upward, and `DFDT` fluxes agree; Q, U, and V remain zero. |
 | 13 | a–d | ported | The regular scalar delta-M solves reproduce both single- and two-layer albedo/transmission pairs, covering the physical results of the `IBCND=1` shortcut cases without implementing that shortcut. An absorbing-atmosphere check independently verifies direct transmission and Lambertian beam reflection. |
-| 14 | a–d | ported | Hapke, Cox-Munk, RPV, and Ross-Li raw BRDFs are transformed into 32 scalar M00 Fourier modes over the same transparent-layer representation as CPP-DISORT. Every surface-reflected radiance and all direct, diffuse-down, upward, and `DFDT` fluxes match; Q, U, and V remain zero. |
-| 15 | a–d | ported | All 600 aerosol moments feed the two-layer scalar reduction of the full cached Mueller IMS/TMS correction, with an exact spectral convolution of the removed peak. Hapke, shadowed Cox-Munk, RPV, and Ross-Li cases reproduce every radiance and all direct, diffuse-down, upward, and `DFDT` fluxes; Q, U, and V remain zero. |
+| 14 | a–d | ported | The Hapke, Cox-Munk, RPV, and Ross-Li surface models are transformed into 32 Fourier modes over the same transparent-layer representation as CPP-DISORT. Every surface-reflected radiance and all direct, diffuse-down, upward, and `DFDT` fluxes match; Q, U, and V remain zero, except in the upward radiance over the polarizing Cox-Munk surface. |
+| 15 | a–d | ported | All 600 aerosol moments feed the two-layer scalar reduction of the full cached Mueller IMS/TMS correction, with an exact spectral convolution of the removed peak. Hapke, shadowed Cox-Munk, RPV, and Ross-Li cases reproduce every radiance and all direct, diffuse-down, upward, and `DFDT` fluxes; Q, U, and V remain zero, except in the upward radiance over the polarizing Cox-Munk surface. |
 | 16 | a | intentionally unsupported | Pseudo-spherical direct-beam corrections are neither required by polarization nor part of the VDISORT geometry model. This is the only Fortran problem not targeted. |
 | 17 | a–b | ported | The validated scalar Gaussian delta-M-plus transformation constructs the M00 VDISORT operator for the aerosol and cloud cases. All 1,080 radiances match and Q, U, and V remain zero. IMS/TMS is deliberately disabled, matching DISORT 4.0.99; this is not a general Mueller-valued delta-M-plus implementation. |
 
@@ -295,7 +295,7 @@ fluxes unchanged, and reaches 0.18 to 0.51 of max I in R1 to R3.
   scaled problem; VDISORT's own corrected delta-M is not compared with RT3.
   The polarized delta-M test below checks it against VDISORT without
   delta-M.  Polarized delta-M-plus is not covered.
-- Fresnel, Cox-Munk and the other BRDFs with a beam.  RT3 allows only a
+- Fresnel, Cox-Munk and the other surface models with a beam.  RT3 allows only a
   Lambertian surface with a beam.  Thermal Fresnel at m = 0 is covered by
   RT4, and the reflection of a beam by the polarized Cox-Munk surface by the
   field-level test below.
@@ -536,12 +536,12 @@ VDISORT's phase matrices or rtepack's reflection matrices.  Relative to max I:
 | Part | Reference | Deviation | Not blind |
 |---|---|---|---|
 | A: polarized beam, single scattering in a thin Rayleigh layer | dipole field projected on the meridional bases | 4.2e-11 to 6.8e-11 in I, Q, U, V | an unpolarized beam misses by 0.48, the mirrored azimuth by 1.38 |
-| B: VDISORT's raw polarized Cox-Munk reflection, n = 1.34, 1.5+0.3i, 7+3i | Fresnel fields of the specular facet in its plane of incidence, divided by M00 | 1.2e-15 to 1.4e-15 | |
+| B: the raw polarized Cox-Munk reflection of the surface model, n = 1.34, 1.5+0.3i, 7+3i | Fresnel fields of the specular facet in its plane of incidence, divided by M00 | 1.2e-15 to 1.4e-15 | |
 | C: beam reflected by Cox-Munk under a transparent atmosphere, unpolarized and polarized beam | mu0 F times the facet reflection, Fourier-truncated as the solver's surface modes are | at most 5.2e-11 | the mirrored relative azimuth misses by 0.10 and 0.11 |
 
 In C the reflected max |Q|, |U| and |V| / max I reach 0.80, 0.17 and 0.44, so
 all components are exercised.  The scalar part of Cox-Munk (slope
-distribution and shadowing) is DISORT's, validated by the Fortran problems;
+distribution and shadowing) is validated by the Fortran problems 14 and 15;
 B tests the polarization structure.
 
 ## Shared polarization geometry
@@ -552,7 +552,7 @@ matrix of a Jones matrix, the rotation of a scattering-plane matrix into the
 laboratory frame, and Fresnel reflection by a facet.  The VDISORT tests'
 laboratory-frame phase matrices (`lab-frame.h`, used by the RT3, RT4, ARTS
 and delta-M tests), ARTS's conversion of randomly oriented scattering data
-to the laboratory frame, VDISORT's Cox-Munk surface and ARTS's non-specular
+to the laboratory frame, the Cox-Munk surface model and ARTS's non-specular
 surface reflection all use it.
 
 `cpp.fast.test_rtepack_polarization` tests it against electric fields only.
@@ -637,8 +637,8 @@ on every stream, depth and azimuth and at user angles in both hemispheres:
 - DISORT over Lambertian, Hapke, shadowed Cox-Munk, RPV and Ross-Li surfaces
   and a Cox-Munk/Lambertian mixture, with Henyey-Greenstein scattering: 2.2e-15;
 - VDISORT over Lambertian, Fresnel (specular), polarized shadowed Cox-Munk,
-  Fresnel/Lambertian and depolarizing Hapke surfaces, with polarized Rayleigh
-  scattering: I to 6.7e-16 and Q, U, V to 1.1e-16 of B.
+  Fresnel/Lambertian and depolarizing Hapke, RPV and Ross-Li surfaces, with
+  polarized Rayleigh scattering: I to 6.7e-16 and Q, U, V to 1.1e-16 of B.
 
 Given the emission (1 - R) B as their boundary instead, the convention before,
 the solvers miss B by 0.21 (DISORT, Lambertian) and 0.20 (VDISORT, Fresnel).

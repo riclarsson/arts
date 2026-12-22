@@ -11,8 +11,8 @@
    scattering, the reused radiances miss by 0.14. */
 
 #include <legendre.h>
-#include <vdisort-brdf.h>
 #include <vdisort.h>
+#include <vdisort_surface.h>
 
 #include <bit>
 #include <cstdint>
@@ -22,6 +22,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "../surface-models.h"
 #include "lab-frame.h"
 
 namespace {
@@ -105,7 +106,11 @@ vdisort::surface_reflection surface(const problem& p) {
   Vector streams(NQ / 2), weights(NQ / 2);
   Legendre::PositiveDoubleGaussLegendre(streams, weights);
   const Numeric mu0 = p.beam.I() > 0.0 ? p.mu0 : std::numeric_limits<Numeric>::quiet_NaN();
-  return vdisort::brdf::lambertian_fourier_modes(p.albedo, 1, streams, streams, mu0);
+  return vdisort::fourier_reflection(disort_test::model_surface{disort_test::lambertian{p.albedo}}.into(streams),
+                                     disort_test::surface_frequency,
+                                     1,
+                                     streams,
+                                     mu0);
 }
 
 vdisort::main_data fresh(const problem& p) {

@@ -133,8 +133,6 @@ void setup_cdisort_for_frequency(disort_state&            ds,
   ds.wvnmhi             += ds.wvnmhi * 1e-7;
   ds.wvnmlo             -= ds.wvnmlo * 1e-7;
 
-  if (dis.surface().has_specular()) arts::user_error("cdisort has no specular (mirror) surface; use DISORT");
-
   // set surface albedo
   if (dis.surface().modes() > 0)
     ds.bc.albedo = dis.surface().brdf()[0, 0, 0];

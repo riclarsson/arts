@@ -283,10 +283,19 @@ def vdisort(case, nmu):
     mu0 = case["mu0"] if case["flux"] > 0 else np.nan
     if case["fresnel"] is not None:
         b_bottom[0, 0, :, 0] = Bs
-        surface = A.vdisort.fresnel_fourier_modes(case["fresnel"], nf, pos, pos, mu0)
+        model = A.FresnelSurfaceScatterer("n", refractive_index_imag="k")
     else:
         b_bottom[0, 0, :, 0] = Bs if case["thermal"] else 0.0
-        surface = A.vdisort.lambertian_fourier_modes(case["albedo"], nf, pos, pos, mu0)
+        model = A.LambertianSurfaceScatterer("albedo")
+
+    models = A.MapOfSurfaceScatteringModel()
+    models.add("ground", model)
+    field = A.SurfaceField()
+    field.ellipsoid = [6.4e6, 6.4e6]
+    index = complex(case["fresnel"] or 0.0)
+    field["n"], field["k"], field["albedo"] = index.real, index.imag, case["albedo"]
+    surface = A.vdisort.SurfaceReflection.from_surf_models(
+        models, field, A.SurfaceSpectralField(), 0.0, 0.0, freq, nf, pos, pos, mu0)
 
     kwargs = {}
     if case["flux"] > 0:

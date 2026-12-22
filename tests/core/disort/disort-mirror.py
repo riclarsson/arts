@@ -4,7 +4,7 @@
    the atmosphere and its mirror image below it, without a surface.
 2. The boundary condition of a partial mirror at any angle:
    I_up(mu) = R(mu) I_down(-mu) + (1 - R(mu)) B, with B beneath the surface.
-3. On the streams, a mirror is a BRDF that is a delta function in direction.
+3. On the streams, a mirror is a diffuse reflection that is a delta function in direction.
    DISORT must give the same with either, also together with a diffuse part and
    coupled to a subsurface.
 
@@ -36,7 +36,7 @@ def mirror(reflectance):
 
 
 def delta(reflectance):
-    """The Fourier modes of the BRDF that reflects each stream into that of the same cosine"""
+    """The Fourier modes of the diffuse reflection of each stream into that of the same cosine"""
     kernel = np.array([np.diag(reflectance / ((2 if m == 0 else 1) * W * MU)) for m in range(NMODES)])
     return arts.disort.SurfaceReflection(kernel, np.zeros((NMODES, N)))
 
@@ -87,9 +87,12 @@ np.testing.assert_allclose(np.moveaxis(at_streams, 0, -1), streams, rtol=1e-10)
 np.testing.assert_allclose(streams, solve(surface=delta(reflectance(MU))).u(depths, PHI), rtol=1e-10)
 
 # With a diffuse part
-lambertian = arts.disort.lambertian_fourier_modes(0.6, NMODES, MU, MU)
-mixed = [solve(surface=arts.disort.combine_fourier_modes(x, 0.7, lambertian, 0.3)).u(depths, PHI)
-         for x in (mirror(reflectance(MU)), delta(reflectance(MU)))]
+lambertian = np.zeros((NMODES, N, N))
+lambertian[0] = 0.3 * 0.6
+no_beam = np.zeros((NMODES, N))
+mixed = [solve(surface=arts.disort.SurfaceReflection(*surface)).u(depths, PHI) for surface in (
+    (lambertian, no_beam, np.nan, 0.7 * reflectance(MU)),
+    (lambertian + 0.7 * np.asarray(delta(reflectance(MU)).brdf), no_beam))]
 np.testing.assert_allclose(*mixed, rtol=1e-10)
 assert np.abs(np.asarray(mixed[0]) - streams).max() > 0.01
 

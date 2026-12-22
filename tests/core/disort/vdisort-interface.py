@@ -9,11 +9,56 @@ import numpy as np
 from pyarts3 import arts
 
 
-def _fresnel_reflectances(mu, refractive_index):
-    """VDISORT's Fresnel reflectances (vertical, horizontal) of unpolarized light from M00 +- M01."""
-    matrices = np.array(
-        [np.asarray(arts.vdisort.fresnel_reflection(x, refractive_index)) for x in np.atleast_1d(mu)]
+LAMBERTIAN = arts.LambertianSurfaceScatterer("albedo")
+FRESNEL = arts.FresnelSurfaceScatterer("n", refractive_index_imag="k")
+COX_MUNK = arts.CoxMunkSurfaceScatterer("wind speed", "n", "k")
+DEPOLARIZING = {
+    "Hapke": arts.HapkeSurfaceScatterer("amplitude", "width", "ssa"),
+    "RPV": arts.RPVSurfaceScatterer("rho0", "kappa", "g", "hotspot"),
+    "Ross-Li": arts.RossLiSurfaceScatterer("isotropic", "volumetric", "geometric", "hotspot angle"),
+}
+PARAMETERS = {
+    "albedo": 0.8, "n": 1.5, "k": 0.0, "wind speed": 5.0,
+    "amplitude": 1.0, "width": 0.06, "ssa": 0.6,
+    "rho0": 0.027, "kappa": 0.647, "g": -0.169, "hotspot": 0.1,
+    "isotropic": 0.091, "volumetric": 0.02, "geometric": 0.01, "hotspot angle": 1.5,
+}  # fmt: skip
+
+
+def _reflection(solver, parts, number_of_modes, mu, parameters={}, **kwargs):
+    """A solver's reflection between the streams mu of a surface of parts (fraction, model)."""
+    field = arts.SurfaceField()
+    field.ellipsoid = [6.4e6, 6.4e6]
+    for name, value in {**PARAMETERS, **parameters}.items():
+        field[name] = value
+    models = arts.MapOfSurfaceScatteringModel()
+    models.weighting_option = arts.MapOfSurfaceScatteringModel.Weighting.Average
+    for fraction, model in parts:
+        name = type(model).__name__
+        models.add(name, model)
+        field[name] = fraction
+    return solver.SurfaceReflection.from_surf_models(
+        models, field, arts.SurfaceSpectralField(), 0.0, 0.0, 1e11, number_of_modes, mu, mu, **kwargs
     )
+
+
+def _fresnel_matrix(mu, n):
+    """The Fresnel equations' reflection matrices of [I, Q, U, V], a surface of index n under one of index 1."""
+    mu = np.atleast_1d(mu)
+    s = np.sqrt(n**2 - 1 + mu**2 + 0j)
+    rv, rh = (n**2 * mu - s) / (n**2 * mu + s), (mu - s) / (mu + s)
+    out = np.zeros((len(mu), 4, 4))
+    out[:, 0, 0] = out[:, 1, 1] = (abs(rv) ** 2 + abs(rh) ** 2) / 2
+    out[:, 0, 1] = out[:, 1, 0] = (abs(rv) ** 2 - abs(rh) ** 2) / 2
+    out[:, 2, 2] = out[:, 3, 3] = (rv * np.conj(rh)).real
+    out[:, 3, 2] = (rv * np.conj(rh)).imag
+    out[:, 2, 3] = -out[:, 3, 2]
+    return out
+
+
+def _fresnel_reflectances(mu, refractive_index):
+    """The Fresnel reflectances (vertical, horizontal) of unpolarized light."""
+    matrices = _fresnel_matrix(mu, refractive_index)
     return matrices[:, 0, 0] + matrices[:, 0, 1], matrices[:, 0, 0] - matrices[:, 0, 1]
 
 
@@ -38,55 +83,34 @@ def _sun_halo_profile(scattering_angle, center=np.deg2rad(22.0)):
 
 
 def test_combined_surface_models():
-    """Compose polarized surface operators after their Fourier projection."""
+    """A surface of a specular and a depolarizing part, and one of diffuse parts."""
     mu = np.array([0.2, 0.7])
-    lambertian_albedo = 0.8
-    fresnel_fraction = 0.02
-    number_of_modes = 3
-
-    lambertian = arts.vdisort.lambertian_fourier_modes(
-        lambertian_albedo, number_of_modes, mu, mu
-    )
-    fresnel = arts.vdisort.fresnel_fourier_modes(1.5, number_of_modes, mu, mu)
-    generic = arts.vdisort.combine_fourier_modes(
-        fresnel, fresnel_fraction, lambertian, 1.0 - fresnel_fraction
-    )
-    named = arts.vdisort.fresnel_lambertian_fourier_modes(
-        fresnel_fraction, lambertian_albedo, 1.5, number_of_modes, mu, mu
+    fraction = 0.02
+    index = 1.5 + 0.1j
+    mixture = _reflection(
+        arts.vdisort, [(fraction, FRESNEL), (1.0 - fraction, LAMBERTIAN)], 3, mu, {"k": index.imag}
     )
 
-    # The kernels mix, and the specular part is the Fresnel one, weighted
-    expected = fresnel_fraction * np.asarray(fresnel.brdf)
-    expected += (1.0 - fresnel_fraction) * np.asarray(lambertian.brdf)
-    for mixture in (generic, named):
-        np.testing.assert_allclose(mixture.brdf, expected)
-        np.testing.assert_allclose(
-            mixture.specular, fresnel_fraction * np.asarray(fresnel.specular)
-        )
+    # The diffuse part is 2 A / pi from I to I in mode 0, and the specular part the Fresnel matrix
+    expected = np.zeros((2, 3, 2, 2, 4, 4))
+    expected[arts.vdisort.cosine_mode, 0, :, :, 0, 0] = 2.0 * (1.0 - fraction) * PARAMETERS["albedo"] / np.pi
+    np.testing.assert_allclose(mixture.brdf, expected, atol=1e-14)
+    np.testing.assert_allclose(mixture.specular, fraction * _fresnel_matrix(mu, index), atol=1e-14)
+
+    lambertian = _reflection(arts.vdisort, [(1.0, LAMBERTIAN)], 3, mu)
     assert not lambertian.has_specular
+    scalar = _reflection(arts.disort, [(1.0, LAMBERTIAN)], 3, mu)
+    expected = np.zeros((3, 2, 2))
+    expected[0] = PARAMETERS["albedo"]
+    np.testing.assert_allclose(scalar.brdf, expected, atol=1e-14)
 
-    first_lambertian = np.asarray(lambertian.brdf)[arts.vdisort.cosine_mode, 0]
+    # The modes of DISORT are pi / 2 times those of VDISORT from I to I
+    rough = [(0.35, COX_MUNK), (0.65, LAMBERTIAN)]
+    vector, scalar = (_reflection(solver, rough, 2, mu, azimuth_quadrature_points=200)
+                      for solver in (arts.vdisort, arts.disort))
     np.testing.assert_allclose(
-        first_lambertian[:, :, 0, 0], 2.0 * lambertian_albedo / np.pi
+        scalar.brdf, np.pi / 2 * np.asarray(vector.brdf)[arts.vdisort.cosine_mode, ..., 0, 0], atol=1e-12
     )
-    first_lambertian[:, :, 0, 0] = 0.0
-    np.testing.assert_allclose(first_lambertian, 0.0)
-
-    rough = arts.vdisort.cox_munk_lambertian_fourier_modes(
-        0.35, lambertian_albedo, 5.0, 1.34, True, 2, mu, mu, azimuth_quadrature_points=24
-    )
-    assert rough.modes == 2
-    assert np.isfinite(rough.brdf).all()
-
-    scalar = arts.disort.cox_munk_lambertian_fourier_modes(
-        0.35, lambertian_albedo, 5.0, 1.34, True, 2, mu, mu, azimuth_quadrature_points=24
-    )
-    assert scalar.modes == 2
-    assert np.isfinite(scalar.brdf).all()
-
-    absorbing = np.asarray(arts.vdisort.fresnel_reflection(0.5, 1.5 + 0.1j))
-    assert np.isfinite(absorbing).all()
-    assert abs(absorbing[2, 3]) > 1.0e-12
 
 
 def test_delta_m_preprocessing():
@@ -119,16 +143,8 @@ def test_delta_m_preprocessing():
 
 def test_depolarizing_surface_catalogue():
     mu = np.array([0.2, 0.7])
-    models = (
-        arts.vdisort.hapke_fourier_modes(1.0, 0.06, 0.6, 2, mu, mu, azimuth_quadrature_points=32),
-        arts.vdisort.rpv_fourier_modes(
-            0.027, 0.647, -0.169, 0.1, 2, mu, mu, azimuth_quadrature_points=32
-        ),
-        arts.vdisort.ross_li_fourier_modes(
-            0.091, 0.02, 0.01, np.deg2rad(1.5), 2, mu, mu, azimuth_quadrature_points=32
-        ),
-    )
-    for model in models:
+    for model in DEPOLARIZING.values():
+        model = _reflection(arts.vdisort, [(1.0, model)], 2, mu, azimuth_quadrature_points=32)
         assert model.modes == 2
         brdf = np.asarray(model.brdf)
         assert np.isfinite(brdf).all()
@@ -138,12 +154,11 @@ def test_depolarizing_surface_catalogue():
 
 
 def test_depolarizing_surface_catalogue_combinations():
-    """Plot the new BRDFs alone and diluted by a polarized Fresnel component."""
+    """Depolarizing surfaces alone and diluted by a polarizing Fresnel part."""
     nquad = 16
     npositive = nquad // 2
     depth = 1.0e-8
     specular_fraction = 0.2
-    refractive_index = 1.5
 
     mu = np.asarray(arts.math.pdleggauss(nquad)[0])  # VDISORT's upward streams
     viewing_angle = np.rad2deg(np.arccos(mu))
@@ -151,18 +166,7 @@ def test_depolarizing_surface_catalogue_combinations():
     boundary_down = np.zeros((2, 1, npositive, 4))
     boundary_down[arts.vdisort.cosine_mode, 0, :, 0] = 1.0
 
-    surfaces = {
-        "Hapke": arts.vdisort.hapke_fourier_modes(
-            1.0, 0.06, 0.6, 1, mu, mu, azimuth_quadrature_points=48
-        ),
-        "RPV": arts.vdisort.rpv_fourier_modes(
-            0.027, 0.647, -0.169, 0.1, 1, mu, mu, azimuth_quadrature_points=48
-        ),
-        "Ross-Li": arts.vdisort.ross_li_fourier_modes(
-            0.091, 0.02, 0.01, np.deg2rad(1.5), 1, mu, mu, azimuth_quadrature_points=48
-        ),
-    }
-    fresnel = arts.vdisort.fresnel_fourier_modes(refractive_index, 1, mu, mu)
+    fresnel = _reflection(arts.vdisort, [(1.0, FRESNEL)], 1, mu)
 
     def reflected_stokes(modes):
         model = arts.cppvdisort(
@@ -181,10 +185,10 @@ def test_depolarizing_surface_catalogue_combinations():
     fresnel_stokes = reflected_stokes(fresnel)
     pure = {}
     mixed = {}
-    for name, surface in surfaces.items():
-        pure[name] = reflected_stokes(surface)
-        mixture = arts.vdisort.combine_fourier_modes(
-            fresnel, specular_fraction, surface, 1.0 - specular_fraction
+    for name, model in DEPOLARIZING.items():
+        pure[name] = reflected_stokes(_reflection(arts.vdisort, [(1.0, model)], 1, mu))
+        mixture = _reflection(
+            arts.vdisort, [(specular_fraction, FRESNEL), (1.0 - specular_fraction, model)], 1, mu
         )
         mixed[name] = reflected_stokes(mixture)
         np.testing.assert_allclose(pure[name][:, 1:], 0.0, atol=2.0e-12)
@@ -368,11 +372,11 @@ def test_fresnel_brewster_angle():
         beam_stokes=np.zeros(4),
         phi0=0.0,
         b_neg=boundary_down,
-        surface=arts.vdisort.fresnel_fourier_modes(refractive_index, 1, mu, mu),
+        surface=_reflection(arts.vdisort, [(1.0, FRESNEL)], 1, mu, {"n": refractive_index}),
     )
 
     stokes = np.asarray(model.u(np.array([depth]), np.array([0.0])))[0, 0, :npositive]
-    # VDISORT's own Fresnel matrix, attenuated by the transparent layer
+    # The Fresnel equations, attenuated by the transparent layer
     fresnel_vertical, fresnel_horizontal = _fresnel_reflectances(mu, refractive_index)
     attenuation = np.exp(-depth / mu)
     expected_vertical = fresnel_vertical * attenuation
@@ -491,20 +495,17 @@ def test_fresnel_lambertian_depolarization():
         )
         return np.asarray(model.u(np.array([depth]), np.array([0.0])))[0, 0, :npositive]
 
-    pure_fresnel = reflected_stokes(
-        arts.vdisort.fresnel_fourier_modes(refractive_index, 1, mu, mu)
-    )
-    pure_lambertian = reflected_stokes(
-        arts.vdisort.lambertian_fourier_modes(lambertian_albedo, 1, mu, mu)
-    )
+    parameters = {"n": refractive_index, "albedo": lambertian_albedo}
+    pure_fresnel = reflected_stokes(_reflection(arts.vdisort, [(1.0, FRESNEL)], 1, mu, parameters))
+    pure_lambertian = reflected_stokes(_reflection(arts.vdisort, [(1.0, LAMBERTIAN)], 1, mu, parameters))
 
     reflected = {}
     degree_of_linear_polarization = {}
     previous_peak = np.inf
     for fraction in fresnel_fractions:
         value = reflected_stokes(
-            arts.vdisort.fresnel_lambertian_fourier_modes(
-                fraction, lambertian_albedo, refractive_index, 1, mu, mu
+            _reflection(
+                arts.vdisort, [(fraction, FRESNEL), (1.0 - fraction, LAMBERTIAN)], 1, mu, parameters
             )
         )
         expected = fraction * pure_fresnel + (1.0 - fraction) * pure_lambertian

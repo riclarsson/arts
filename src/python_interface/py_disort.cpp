@@ -1,16 +1,14 @@
-#include <disort-brdf.h>
 #include <disort.h>
+#include <disort_surface.h>
 #include <nanobind/stl/bind_vector.h>
-#include <nanobind/stl/function.h>
 #include <nanobind/stl/optional.h>
-#include <nanobind/stl/variant.h>
 #include <nanobind/stl/vector.h>
 #include <pydocs.h>
 #include <python_interface.h>
-#include <vdisort-brdf.h>
 #include <vdisort.h>
 #include <vdisort_arts.h>
 #include <vdisort_settings.h>
+#include <vdisort_surface.h>
 
 #include <concepts>
 #include <limits>
@@ -24,6 +22,73 @@
 #include "sorting.h"
 
 namespace Python {
+namespace {
+//! Adds from_surf_models to a solver's SurfaceReflection, for the solver's fourier_reflection
+template <auto fourier_reflection, typename T> void surface_interface(py::class_<T>& c) {
+  c.def_static(
+      "from_surf_models",
+      [](const MapOfSurfaceScatteringModel& surf_models,
+         const SurfaceField&                surf_field,
+         const SurfaceSpectralField&        surf_spectral_field,
+         Numeric                            lat,
+         Numeric                            lon,
+         Numeric                            freq,
+         Index                              number_of_modes,
+         const Vector&                      mu_out,
+         const Vector&                      mu_in,
+         Numeric                            mu0,
+         Index                              azimuth_quadrature_points) {
+        return fourier_reflection(
+            surface_scattering::HorizontalSurface(surf_models, surf_field, surf_spectral_field, lat, lon, mu_out),
+            freq,
+            number_of_modes,
+            mu_in,
+            mu0,
+            azimuth_quadrature_points);
+      },
+      "surf_models"_a,
+      "surf_field"_a,
+      "surf_spectral_field"_a,
+      "lat"_a,
+      "lon"_a,
+      "freq"_a,
+      "number_of_modes"_a,
+      "mu_out"_a,
+      "mu_in"_a,
+      "mu0"_a                       = std::numeric_limits<Numeric>::quiet_NaN(),
+      "azimuth_quadrature_points"_a = 100,
+      R"(The reflection of surface models at a position, as horizontal ground.
+
+Parameters
+----------
+surf_models : ~pyarts3.arts.MapOfSurfaceScatteringModel
+    The surface models.
+surf_field : ~pyarts3.arts.SurfaceField
+    The surface field with the masks and the properties of the models.
+surf_spectral_field : ~pyarts3.arts.SurfaceSpectralField
+    The spectral surface field with the properties of the models that depend on
+    frequency.
+lat : float
+    Latitude [degrees].
+lon : float
+    Longitude [degrees].
+freq : float
+    Frequency [Hz].
+number_of_modes : int
+    The number of Fourier modes of the diffuse part.  A surface without a
+    diffuse part has none.
+mu_out : ~pyarts3.arts.Vector
+    Cosines of the upward directions to reflect into: the solver's upward
+    streams, or user directions.
+mu_in : ~pyarts3.arts.Vector
+    Cosines of the solver's downward streams, as positive numbers.
+mu0 : float
+    Cosine of the direct beam, or NaN without a beam.
+azimuth_quadrature_points : int
+    The number of azimuths of the quadrature that gives the modes.
+)");
+}
+}  // namespace
 
 void py_disort(py::module_& m) try {
   auto disort_nm  = m.def_submodule("disort");
@@ -107,98 +172,15 @@ void py_disort(py::module_& m) try {
       .def_prop_ro("streams",
                    &disort::surface_reflection::streams,
                    "The number of downward streams reflected from, N\n\n.. :class:`int`");
+  surface_interface<disort::fourier_reflection>(dsr);
   dsr.doc() = R"(A surface's reflection into upward directions, in DISORT's Fourier convention.
 
 Its shapes, and whether there is a specular part, are those it is
-constructed with, and its data is set in place with ``set``.  On the
+constructed with, and its data is set in place with ``set``.
+``from_surf_models`` gives that of surface models.  On the
 solver's upward streams it is the solver's surface; at user directions it is
 the reflection the user-angle radiances need there, for which ``like`` gives
 one with the solver surface's modes, streams, beam cosine and specular part.)";
-
-  disort_nm.def(
-      "lambertian_fourier_modes",
-      [](Numeric albedo, Index number_of_modes, const Vector& mu_out, const Vector& mu_in, Numeric mu0) {
-        return disort::brdf::lambertian_fourier_modes(albedo, number_of_modes, mu_out, mu_in, mu0);
-      },
-      "albedo"_a,
-      "number_of_modes"_a,
-      "mu_out"_a,
-      "mu_in"_a,
-      "mu0"_a = std::numeric_limits<Numeric>::quiet_NaN(),
-      R"(The exact scalar Lambertian surface: R_0 = A, higher modes zero.
-
-``mu_out`` are the cosines of the upward directions reflected into (the
-solver's upward streams, or user directions), ``mu_in`` those of the solver's
-downward streams reflected from (their magnitudes are used), and ``mu0`` the
-cosine of the direct beam, NaN without a beam.)");
-  disort_nm.def(
-      "fourier_modes",
-      [](const disort::brdf::RawFunction& raw,
-         Index                            number_of_modes,
-         const Vector&                    mu_out,
-         const Vector&                    mu_in,
-         Numeric                          mu0,
-         Index                            azimuth_quadrature_points) {
-        return disort::brdf::fourier_modes(raw, number_of_modes, mu_out, mu_in, mu0, azimuth_quadrature_points);
-      },
-      "raw"_a,
-      "number_of_modes"_a,
-      "mu_out"_a,
-      "mu_in"_a,
-      "mu0"_a                       = std::numeric_limits<Numeric>::quiet_NaN(),
-      "azimuth_quadrature_points"_a = 100,
-      R"(The cosine Fourier modes of a scalar BRDF ``raw(mu_out, mu_in, relative_azimuth)`` per steradian.
-
-``mu_out`` are the cosines of the upward directions reflected into (the
-solver's upward streams, or user directions), ``mu_in`` those of the solver's
-downward streams reflected from (their magnitudes are used), and ``mu0`` the
-cosine of the direct beam, NaN without a beam.)");
-  disort_nm.def("combine_fourier_modes",
-                &disort::brdf::combine_fourier_modes,
-                "first"_a,
-                "first_weight"_a,
-                "second"_a,
-                "second_weight"_a,
-                "The weighted sum of two scalar surface reflections on the same directions and for the same beam");
-  disort_nm.def(
-      "cox_munk_lambertian_fourier_modes",
-      [](Numeric       cox_munk_fraction,
-         Numeric       lambertian_albedo,
-         Numeric       wind_speed,
-         Complex       refractive_index,
-         bool          shadowing,
-         Index         number_of_modes,
-         const Vector& mu_out,
-         const Vector& mu_in,
-         Numeric       mu0,
-         Index         azimuth_quadrature_points) {
-        return disort::brdf::cox_munk_lambertian_fourier_modes(cox_munk_fraction,
-                                                               lambertian_albedo,
-                                                               wind_speed,
-                                                               refractive_index,
-                                                               shadowing,
-                                                               number_of_modes,
-                                                               mu_out,
-                                                               mu_in,
-                                                               mu0,
-                                                               azimuth_quadrature_points);
-      },
-      "cox_munk_fraction"_a,
-      "lambertian_albedo"_a,
-      "wind_speed"_a,
-      "refractive_index"_a,
-      "shadowing"_a,
-      "number_of_modes"_a,
-      "mu_out"_a,
-      "mu_in"_a,
-      "mu0"_a                       = std::numeric_limits<Numeric>::quiet_NaN(),
-      "azimuth_quadrature_points"_a = 100,
-      R"(A scalar Cox-Munk/Lambertian surface mixture.
-
-``mu_out`` are the cosines of the upward directions reflected into (the
-solver's upward streams, or user directions), ``mu_in`` those of the solver's
-downward streams reflected from (their magnitudes are used), and ``mu0`` the
-cosine of the direct beam, NaN without a beam.)");
 
   // VDISORT PYTHON INTERFACE BEGIN: a surface's reflection on given directions
   py::class_<vdisort::surface_reflection> vsr(vdisort_nm, "SurfaceReflection");
@@ -263,10 +245,12 @@ cosine of the direct beam, NaN without a beam.)");
       .def_prop_ro("has_specular",
                    &vdisort::surface_reflection::has_specular,
                    "Whether there is a specular part\n\n.. :class:`bool`");
+  surface_interface<vdisort::fourier_reflection>(vsr);
   vsr.doc() = R"(A surface's reflection into upward directions, in VDISORT's combined representation.
 
 Its shapes, and whether there is a specular part, are those it is
-constructed with, and its data is set in place with ``set``.  On the
+constructed with, and its data is set in place with ``set``.
+``from_surf_models`` gives that of surface models.  On the
 solver's upward streams it is the solver's surface; at user directions it is
 the reflection the user-angle radiances need there, for which ``like`` gives
 one with the solver surface's modes, streams, beam cosine and specular part.)";
@@ -313,280 +297,6 @@ one with the solver surface's modes, streams, beam cosine and specular part.)";
                  "original_beam_phase_matrix"_a = vdisort::beam_phase_matrix_data{},
                  "removed_beam_phase_matrix"_a  = vdisort::beam_phase_matrix_data{},
                  "Apply a caller-defined polarized delta-M split and return solver-ready transport inputs");
-  vdisort_nm.def(
-      "cox_munk_reflection",
-      [](const Numeric outgoing_mu,
-         const Numeric incoming_mu,
-         const Numeric relative_azimuth,
-         const Numeric wind_speed,
-         const Complex refractive_index,
-         const bool    shadowing) {
-        return vdisort::brdf::CoxMunk{wind_speed, refractive_index, shadowing}(
-            outgoing_mu, incoming_mu, relative_azimuth);
-      },
-      "outgoing_mu"_a,
-      "incoming_mu"_a,
-      "relative_azimuth"_a,
-      "wind_speed"_a       = 5.0,
-      "refractive_index"_a = Complex{1.34, 0.0},
-      "shadowing"_a        = true,
-      "Evaluate the raw polarized Cox-Munk BPrDF in the ARTS Stokes basis");
-  vdisort_nm.def(
-      "cox_munk_fourier_modes",
-      [](Numeric       wind_speed,
-         Complex       refractive_index,
-         bool          shadowing,
-         Index         number_of_modes,
-         const Vector& mu_out,
-         const Vector& mu_in,
-         Numeric       mu0,
-         Index         azimuth_quadrature_points) {
-        return vdisort::brdf::cox_munk_fourier_modes(
-            wind_speed, refractive_index, shadowing, number_of_modes, mu_out, mu_in, mu0, azimuth_quadrature_points);
-      },
-      "wind_speed"_a,
-      "refractive_index"_a,
-      "shadowing"_a,
-      "number_of_modes"_a,
-      "mu_out"_a,
-      "mu_in"_a,
-      "mu0"_a                       = std::numeric_limits<Numeric>::quiet_NaN(),
-      "azimuth_quadrature_points"_a = 100,
-      R"(A polarized Cox-Munk ocean.
-
-``mu_out`` are the cosines of the upward directions reflected into (the
-solver's upward streams, or user directions), ``mu_in`` those of the solver's
-downward streams reflected from (their magnitudes are used), and ``mu0`` the
-cosine of the direct beam, NaN without a beam.)");
-  vdisort_nm.def(
-      "fresnel_reflection",
-      [](const Numeric incident_mu, const Complex refractive_index) {
-        return vdisort::brdf::Fresnel{refractive_index}(incident_mu);
-      },
-      "incident_mu"_a,
-      "refractive_index"_a = Complex{1.5, 0.0},
-      "Evaluate the polarized Fresnel reflection matrix of a flat dielectric interface");
-  vdisort_nm.def(
-      "fresnel_fourier_modes",
-      [](Complex refractive_index, Index number_of_modes, const Vector& mu_out, const Vector& mu_in, Numeric mu0) {
-        return vdisort::brdf::fresnel_fourier_modes(refractive_index, number_of_modes, mu_out, mu_in, mu0);
-      },
-      "refractive_index"_a,
-      "number_of_modes"_a,
-      "mu_out"_a,
-      "mu_in"_a,
-      "mu0"_a = std::numeric_limits<Numeric>::quiet_NaN(),
-      R"(An ideal flat Fresnel surface: no reflection kernel, the Fresnel matrix as the specular part.
-
-It refuses a beam.  ``mu_out`` are the cosines of the upward directions reflected into (the
-solver's upward streams, or user directions), ``mu_in`` those of the solver's
-downward streams reflected from (their magnitudes are used), and ``mu0`` the
-cosine of the direct beam, NaN without a beam.)");
-  vdisort_nm.def(
-      "lambertian_fourier_modes",
-      [](Numeric albedo, Index number_of_modes, const Vector& mu_out, const Vector& mu_in, Numeric mu0) {
-        return vdisort::brdf::lambertian_fourier_modes(albedo, number_of_modes, mu_out, mu_in, mu0);
-      },
-      "albedo"_a,
-      "number_of_modes"_a,
-      "mu_out"_a,
-      "mu_in"_a,
-      "mu0"_a = std::numeric_limits<Numeric>::quiet_NaN(),
-      R"(The exact, fully depolarizing Lambertian surface.
-
-``mu_out`` are the cosines of the upward directions reflected into (the
-solver's upward streams, or user directions), ``mu_in`` those of the solver's
-downward streams reflected from (their magnitudes are used), and ``mu0`` the
-cosine of the direct beam, NaN without a beam.)");
-  vdisort_nm.def(
-      "fourier_modes",
-      [](const vdisort::brdf::RawFunction& raw,
-         Index                             number_of_modes,
-         const Vector&                     mu_out,
-         const Vector&                     mu_in,
-         Numeric                           mu0,
-         Index                             azimuth_quadrature_points) {
-        return vdisort::brdf::fourier_modes(raw, number_of_modes, mu_out, mu_in, mu0, azimuth_quadrature_points);
-      },
-      "raw"_a,
-      "number_of_modes"_a,
-      "mu_out"_a,
-      "mu_in"_a,
-      "mu0"_a                       = std::numeric_limits<Numeric>::quiet_NaN(),
-      "azimuth_quadrature_points"_a = 100,
-      R"(The combined Fourier modes of a polarized BPrDF ``raw(mu_out, mu_in, relative_azimuth)`` per steradian.
-
-``mu_out`` are the cosines of the upward directions reflected into (the
-solver's upward streams, or user directions), ``mu_in`` those of the solver's
-downward streams reflected from (their magnitudes are used), and ``mu0`` the
-cosine of the direct beam, NaN without a beam.)");
-  vdisort_nm.def(
-      "depolarizing_fourier_modes",
-      [](const vdisort::brdf::ScalarRawFunction& raw,
-         Index                                   number_of_modes,
-         const Vector&                           mu_out,
-         const Vector&                           mu_in,
-         Numeric                                 mu0,
-         Index                                   azimuth_quadrature_points) {
-        return vdisort::brdf::depolarizing_fourier_modes(
-            raw, number_of_modes, mu_out, mu_in, mu0, azimuth_quadrature_points);
-      },
-      "raw"_a,
-      "number_of_modes"_a,
-      "mu_out"_a,
-      "mu_in"_a,
-      "mu0"_a                       = std::numeric_limits<Numeric>::quiet_NaN(),
-      "azimuth_quadrature_points"_a = 100,
-      R"(A scalar BRDF ``raw(mu_out, mu_in, relative_azimuth)`` as a fully depolarizing surface.
-
-``mu_out`` are the cosines of the upward directions reflected into (the
-solver's upward streams, or user directions), ``mu_in`` those of the solver's
-downward streams reflected from (their magnitudes are used), and ``mu0`` the
-cosine of the direct beam, NaN without a beam.)");
-  vdisort_nm.def(
-      "hapke_fourier_modes",
-      [](Numeric       opposition_amplitude,
-         Numeric       opposition_width,
-         Numeric       single_scattering_albedo,
-         Index         number_of_modes,
-         const Vector& mu_out,
-         const Vector& mu_in,
-         Numeric       mu0,
-         Index         azimuth_quadrature_points) {
-        return vdisort::brdf::hapke_fourier_modes(opposition_amplitude,
-                                                  opposition_width,
-                                                  single_scattering_albedo,
-                                                  number_of_modes,
-                                                  mu_out,
-                                                  mu_in,
-                                                  mu0,
-                                                  azimuth_quadrature_points);
-      },
-      "opposition_amplitude"_a,
-      "opposition_width"_a,
-      "single_scattering_albedo"_a,
-      "number_of_modes"_a,
-      "mu_out"_a,
-      "mu_in"_a,
-      "mu0"_a                       = std::numeric_limits<Numeric>::quiet_NaN(),
-      "azimuth_quadrature_points"_a = 100,
-      "A fully depolarizing Hapke surface; arguments after number_of_modes as for fourier_modes");
-  vdisort_nm.def(
-      "rpv_fourier_modes",
-      [](Numeric       rho0,
-         Numeric       kappa,
-         Numeric       asymmetry,
-         Numeric       hotspot,
-         Index         number_of_modes,
-         const Vector& mu_out,
-         const Vector& mu_in,
-         Numeric       mu0,
-         Index         azimuth_quadrature_points) {
-        return vdisort::brdf::rpv_fourier_modes(
-            rho0, kappa, asymmetry, hotspot, number_of_modes, mu_out, mu_in, mu0, azimuth_quadrature_points);
-      },
-      "rho0"_a,
-      "kappa"_a,
-      "asymmetry"_a,
-      "hotspot"_a,
-      "number_of_modes"_a,
-      "mu_out"_a,
-      "mu_in"_a,
-      "mu0"_a                       = std::numeric_limits<Numeric>::quiet_NaN(),
-      "azimuth_quadrature_points"_a = 100,
-      "A fully depolarizing RPV surface; arguments after number_of_modes as for fourier_modes");
-  vdisort_nm.def(
-      "ross_li_fourier_modes",
-      [](Numeric       isotropic,
-         Numeric       volumetric,
-         Numeric       geometric,
-         Numeric       hotspot_angle,
-         Index         number_of_modes,
-         const Vector& mu_out,
-         const Vector& mu_in,
-         Numeric       mu0,
-         Index         azimuth_quadrature_points) {
-        return vdisort::brdf::ross_li_fourier_modes(isotropic,
-                                                    volumetric,
-                                                    geometric,
-                                                    hotspot_angle,
-                                                    number_of_modes,
-                                                    mu_out,
-                                                    mu_in,
-                                                    mu0,
-                                                    azimuth_quadrature_points);
-      },
-      "isotropic"_a,
-      "volumetric"_a,
-      "geometric"_a,
-      "hotspot_angle"_a,
-      "number_of_modes"_a,
-      "mu_out"_a,
-      "mu_in"_a,
-      "mu0"_a                       = std::numeric_limits<Numeric>::quiet_NaN(),
-      "azimuth_quadrature_points"_a = 100,
-      "A fully depolarizing Ross-Li surface; arguments after number_of_modes as for fourier_modes");
-  vdisort_nm.def("combine_fourier_modes",
-                 &vdisort::brdf::combine_fourier_modes,
-                 "first"_a,
-                 "first_weight"_a,
-                 "second"_a,
-                 "second_weight"_a,
-                 "The weighted sum of two polarized surface reflections on the same directions and for the same beam");
-  vdisort_nm.def(
-      "fresnel_lambertian_fourier_modes",
-      [](Numeric       fresnel_fraction,
-         Numeric       lambertian_albedo,
-         Complex       refractive_index,
-         Index         number_of_modes,
-         const Vector& mu_out,
-         const Vector& mu_in,
-         Numeric       mu0) {
-        return vdisort::brdf::fresnel_lambertian_fourier_modes(
-            fresnel_fraction, lambertian_albedo, refractive_index, number_of_modes, mu_out, mu_in, mu0);
-      },
-      "fresnel_fraction"_a,
-      "lambertian_albedo"_a,
-      "refractive_index"_a,
-      "number_of_modes"_a,
-      "mu_out"_a,
-      "mu_in"_a,
-      "mu0"_a = std::numeric_limits<Numeric>::quiet_NaN(),
-      "An ideal Fresnel/depolarizing-Lambertian mixture; it refuses a beam");
-  vdisort_nm.def(
-      "cox_munk_lambertian_fourier_modes",
-      [](Numeric       cox_munk_fraction,
-         Numeric       lambertian_albedo,
-         Numeric       wind_speed,
-         Complex       refractive_index,
-         bool          shadowing,
-         Index         number_of_modes,
-         const Vector& mu_out,
-         const Vector& mu_in,
-         Numeric       mu0,
-         Index         azimuth_quadrature_points) {
-        return vdisort::brdf::cox_munk_lambertian_fourier_modes(cox_munk_fraction,
-                                                                lambertian_albedo,
-                                                                wind_speed,
-                                                                refractive_index,
-                                                                shadowing,
-                                                                number_of_modes,
-                                                                mu_out,
-                                                                mu_in,
-                                                                mu0,
-                                                                azimuth_quadrature_points);
-      },
-      "cox_munk_fraction"_a,
-      "lambertian_albedo"_a,
-      "wind_speed"_a,
-      "refractive_index"_a,
-      "shadowing"_a,
-      "number_of_modes"_a,
-      "mu_out"_a,
-      "mu_in"_a,
-      "mu0"_a                       = std::numeric_limits<Numeric>::quiet_NaN(),
-      "azimuth_quadrature_points"_a = 100,
-      "A rough Fresnel Cox-Munk/depolarizing-Lambertian mixture; arguments as for fourier_modes");
   // VDISORT PYTHON INTERFACE END
 
   py::class_<disort::coupling_result> coupling_result(disort_nm, "CouplingResult");
@@ -1125,26 +835,6 @@ this one with ``mu = cos(za)`` and ``phi = -aa``.  Pass the results to
 :func:`combine_phase_matrices` and :func:`combine_beam_phase_matrices`.
 )");
 
-  py::class_<vdisort::lambertian_surface>(vdisort_nm, "LambertianSurface")
-      .def(
-          "__init__",
-          [](vdisort::lambertian_surface* s, Numeric albedo) { new (s) vdisort::lambertian_surface{.albedo = albedo}; },
-          "albedo"_a = 0.0)
-      .def_rw("albedo", &vdisort::lambertian_surface::albedo, "Albedo A\n\n.. :class:`float`")
-      .doc() = "Depolarizing Lambertian surface for main_data_from_path: emission [(1 - A) B, 0, 0, 0]";
-
-  py::class_<vdisort::fresnel_surface>(vdisort_nm, "FresnelSurface")
-      .def(
-          "__init__",
-          [](vdisort::fresnel_surface* s, Complex n) { new (s) vdisort::fresnel_surface{.refractive_index = n}; },
-          "refractive_index"_a)
-      .def_rw("refractive_index",
-              &vdisort::fresnel_surface::refractive_index,
-              "Complex refractive index (medium above has index 1)\n\n.. :class:`complex`")
-      .doc() =
-      "Flat Fresnel surface for main_data_from_path: emission B ([1, 0, 0, 0] - R[:, 0]); reflection only "
-      "between quadrature streams";
-
   const vdisort::path_settings vps{};
   py::class_<vdisort::path_settings>(vdisort_nm, "PathSettings")
       .def(
@@ -1200,7 +890,9 @@ this one with ``mu = cos(za)`` and ``phi = -aa``.  Pass the results to
                  "freq_index"_a,
                  "scattering_species"_a,
                  "settings"_a,
-                 "ground"_a,
+                 "surf_field"_a,
+                 "surf_spectral_field"_a,
+                 "surf_models"_a,
                  "surface_temperature"_a,
                  "sky_temperature"_a,
                  R"(A solved VDISORT problem (:class:`~pyarts3.arts.cppvdisort`) from an ARTS propagation path.
@@ -1213,7 +905,8 @@ mean Fourier coefficients; ``tau`` is the cumulative (gas + particle)
 optical depth and ``omega`` the scattering over the total extinction.  With
 ``settings.thermal`` the Planck function at the level temperatures is linear
 in optical depth within each layer and the surface emits; the sky is a
-blackbody at ``sky_temperature``.  A beam has the Stokes irradiance
+blackbody at ``sky_temperature``.  The surface is that of ``surf_models`` at
+the last point of ``ray_path``, as horizontal ground.  A beam has the Stokes irradiance
 ``[beam_flux / beam_mu, 0, 0, 0]`` normal to it.
 )");
   // VDISORT PYTHON INTERFACE END

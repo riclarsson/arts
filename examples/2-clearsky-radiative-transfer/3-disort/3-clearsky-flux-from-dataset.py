@@ -51,6 +51,11 @@ ws.surf_fieldPlanet(option=planet)
 sun = pyarts.arts.GriddedField2.fromxml(sunfile)
 
 ws.surf_field["t"] = surf_temperature
+ws.surf_field["reflectivity"] = surf_reflectivity
+ws.surf_models = pyarts.arts.MapOfSurfaceScatteringModel()
+ws.surf_models.add(
+    "ground", pyarts.arts.LambertianSurfaceScatterer("reflectivity")
+)
 
 ws.sunFromGrid(
     sun_spectrum_raw=sun,
@@ -70,8 +75,7 @@ ws.ray_pathGeometricDownlooking(
 
 ws.disort_settings_agendaSetup(
     sun_setting="Sun",
-    surf_setting="ThermalLambertian",
-    surf_lambertian_value=surf_reflectivity * np.ones_like(ws.freq_grid),
+    surf_setting="ThermalSurfaceScatteringModel",
 )
 
 ws.spectral_flux_components_profileDisortFromAgenda()

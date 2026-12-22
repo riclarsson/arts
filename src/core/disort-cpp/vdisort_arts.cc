@@ -18,7 +18,7 @@
 #include <vector>
 
 #include "common.h"
-#include "vdisort-brdf.h"
+#include "vdisort_surface.h"
 
 namespace vdisort {
 namespace {
@@ -293,7 +293,9 @@ main_data main_data_from_path(const ArrayOfPropagationPathPoint& ray_path,
                               Index                              freq_index,
                               const ArrayOfScatteringSpecies&    scattering_species,
                               const path_settings&               settings,
-                              const surface&                     ground,
+                              const SurfaceField&                surf_field,
+                              const SurfaceSpectralField&        surf_spectral_field,
+                              const MapOfSurfaceScatteringModel& surf_models,
                               Numeric                            surface_temperature,
                               Numeric                            sky_temperature) {
   const Index nlev = static_cast<Index>(ray_path.size());
@@ -423,17 +425,14 @@ main_data main_data_from_path(const ArrayOfPropagationPathPoint& ray_path,
   // The surface's reflection on the streams, and of the beam if there is one
   const ConstVectorView streams = mu[Range(0, N)];
   const Numeric         mu0     = beam ? settings.beam_mu : std::numeric_limits<Numeric>::quiet_NaN();
-  surface_reflection    surface = std::visit(
-      [&](const auto& g) {
-        using T = std::remove_cvref_t<decltype(g)>;
-        if constexpr (std::is_same_v<T, lambertian_surface>) {
-          return brdf::lambertian_fourier_modes(g.albedo, NF, streams, streams, mu0);
-        } else {
-          static_assert(std::is_same_v<T, fresnel_surface>);
-          return brdf::fresnel_fourier_modes(g.refractive_index, NF, streams, streams, mu0);
-        }
-      },
-      ground);
+  const auto&           ground  = ray_path.back();
+  surface_reflection    surface = fourier_reflection(
+      surface_scattering::HorizontalSurface(
+          surf_models, surf_field, surf_spectral_field, ground.latitude(), ground.longitude(), streams),
+      frequency,
+      NF,
+      streams,
+      mu0);
 
   const rtepack::stokvec beam_stokes{beam ? settings.beam_flux / settings.beam_mu : 0.0, 0.0, 0.0, 0.0};
   return main_data(NQ,

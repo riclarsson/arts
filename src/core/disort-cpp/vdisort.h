@@ -220,8 +220,8 @@ class delta_m_correction_cache {
  * On the solver's upward streams (n_out = N) it is main_data's surface, which
  * the settings set for each frequency.  At user directions it is the
  * reflection u_user() needs there: like() makes one for the modes, streams,
- * beam and specular part of the solver's surface, or brdf:: evaluates a
- * surface model there.
+ * beam and specular part of the solver's surface.  fourier_reflection() (see
+ * vdisort_surface.h) gives that of surface models at either.
  */
 class surface_reflection {
   rtepack::muelmat_tensor4 kernel{};       // [2, NBRDF, n_out, N]
@@ -544,7 +544,7 @@ class main_data {
    * reflection for the solver's beam, and the specular part [NUser] if the
    * surface has one); only the upward rows are read, so it may be evaluated
    * at |mu| for all.  Otherwise this throws.  Over a surface with a specular
-   * part (e.g. brdf::fresnel_fourier_modes), the upward radiance at a user
+   * part (e.g. a Fresnel surface), the upward radiance at a user
    * cosine mu reflects the downward radiance at -mu at the surface, so every
    * upward user cosine must also come with -mu (and its phase matrices).
    *

@@ -65,6 +65,7 @@
 #include <string>
 #include <vector>
 
+#include "../surface-models.h"
 #include "lab-frame.h"
 
 namespace {
@@ -476,18 +477,22 @@ void test_path() {
   }
   const AscendingGrid freq_grid{Vector{89e9}};
 
-  const vdisort::path_settings s{.nquad = 8, .nfourier = 1};
-  const auto                   v = vdisort::main_data_from_path(ray_path,
-                                                                atm_path,
-                                                                AtmSpectralField{},
-                                                                propmat,
-                                                                freq_grid,
-                                                                0,
-                                                                species,
-                                                                s,
-                                                                vdisort::lambertian_surface{.albedo = 0.3},
-                                                                290.0,
-                                                                2.7);
+  const vdisort::path_settings     s{.nquad = 8, .nfourier = 1};
+  const disort_test::model_surface lambertian{disort_test::lambertian{0.3}}, black{disort_test::lambertian{0.0}},
+      fresnel{disort_test::fresnel{Complex{2.0, 0.1}}};
+  const auto v = vdisort::main_data_from_path(ray_path,
+                                              atm_path,
+                                              AtmSpectralField{},
+                                              propmat,
+                                              freq_grid,
+                                              0,
+                                              species,
+                                              s,
+                                              lambertian.field,
+                                              lambertian.spectral_field,
+                                              lambertian.models,
+                                              290.0,
+                                              2.7);
 
   Numeric tau = 0.0, dev = 0.0;
   for (Index l = 0; l < 2; l++) {
@@ -508,7 +513,9 @@ void test_path() {
                                               0,
                                               ArrayOfScatteringSpecies{},
                                               s,
-                                              vdisort::fresnel_surface{.refractive_index = Complex{2.0, 0.1}},
+                                              fresnel.field,
+                                              fresnel.spectral_field,
+                                              fresnel.models,
                                               290.0,
                                               2.7);
   require(stdr::all_of(g.omega(), [](Numeric x) { return x == 0.0; }), "V4: no species must give omega = 0");
@@ -525,7 +532,9 @@ void test_path() {
                                            0,
                                            species,
                                            s,
-                                           vdisort::lambertian_surface{},
+                                           black.field,
+                                           black.spectral_field,
+                                           black.models,
                                            290.0,
                                            2.7);
       },
@@ -542,7 +551,9 @@ void test_path() {
                                            0,
                                            ArrayOfScatteringSpecies{},
                                            s,
-                                           vdisort::lambertian_surface{},
+                                           black.field,
+                                           black.spectral_field,
+                                           black.models,
                                            290.0,
                                            2.7);
       },

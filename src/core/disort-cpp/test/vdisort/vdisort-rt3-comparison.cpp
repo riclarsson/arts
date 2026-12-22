@@ -56,8 +56,8 @@
        propagates toward phi0, RT3's toward 0;
      - the thermal source is c0 + c1 tau in global tau, the sky is
        planck(T_sky), the upward boundary is planck(T_s), which VDISORT
-       transmits as (1 - A) planck(T_s), and
-       brdf::lambertian_fourier_modes(A, NFourier).
+       transmits as (1 - A) planck(T_s), and the surface is Lambertian of
+       albedo A, or Fresnel.
    - With delta-M (R9), RT3 scales every set (GET_SCAT_SET) and VDISORT is
      given the scaled set, computed here with RT3's algebra.  That is not
      VDISORT's own IMS/TMS-corrected delta-M, which is out of scope.
@@ -67,8 +67,8 @@
 #include <legendre.h>
 #include <physics_funcs.h>
 #include <rt3.h>
-#include <vdisort-brdf.h>
 #include <vdisort.h>
+#include <vdisort_surface.h>
 
 #include <algorithm>
 #include <array>
@@ -86,6 +86,7 @@
 #include <string_view>
 #include <vector>
 
+#include "../surface-models.h"
 #include "evans-scripts.h"
 #include "lab-frame.h"
 
@@ -347,13 +348,13 @@ Vector signed_streams(Index nmu) {
 
 //! The setup's surface, its reflection from VDISORT's streams into the directions |mu_out|, for the beam if any
 vdisort::surface_reflection vdisort_surface(const setup& c, const ConstVectorView& mu_out) {
-  const Index N = c.nmu, nout = isize(mu_out);
-  Vector      streams(N), weights(N), abs_mu_out(nout);
+  const Index N = c.nmu;
+  Vector      streams(N), weights(N);
   Legendre::PositiveDoubleGaussLegendre(streams, weights);
-  for (Index i = 0; i < nout; i++) abs_mu_out[i] = std::abs(mu_out[i]);
-  const Numeric mu0 = c.direct_flux > 0 ? c.mu0 : std::numeric_limits<Numeric>::quiet_NaN();
-  return c.fresnel ? vdisort::brdf::fresnel_fourier_modes(*c.fresnel, c.nfourier(), abs_mu_out, streams, mu0)
-                   : vdisort::brdf::lambertian_fourier_modes(c.albedo, c.nfourier(), abs_mu_out, streams, mu0);
+  const Numeric mu0    = c.direct_flux > 0 ? c.mu0 : std::numeric_limits<Numeric>::quiet_NaN();
+  const auto    ground = c.fresnel ? disort_test::model_surface{disort_test::fresnel{*c.fresnel}}
+                                   : disort_test::model_surface{disort_test::lambertian{c.albedo}};
+  return vdisort::fourier_reflection(ground.into(mu_out), disort_test::surface_frequency, c.nfourier(), streams, mu0);
 }
 
 vdisort::main_data vdisort_solver(const setup& c, mistake mk = mistake::none) {

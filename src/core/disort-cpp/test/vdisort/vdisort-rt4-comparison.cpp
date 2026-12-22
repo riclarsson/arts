@@ -44,8 +44,8 @@
 #include <legendre.h>
 #include <physics_funcs.h>
 #include <rt4.h>
-#include <vdisort-brdf.h>
 #include <vdisort.h>
+#include <vdisort_surface.h>
 
 #include <algorithm>
 #include <array>
@@ -60,6 +60,7 @@
 #include <variant>
 #include <vector>
 
+#include "../surface-models.h"
 #include "lab-frame.h"
 
 namespace rt4 = polradtran::rt4;
@@ -381,7 +382,7 @@ void set_vdisort_phase(
    directions |mu_out| (there is no beam).  A custom surface rho is optionally
    deliberately transposed (stream or Stokes); it is a smooth function, so it
    is evaluated at the cosines given.  At the nodes this is what matching them
-   would give (as fresnel_fourier_modes does), and it also defines the
+   would give, and it also defines the
    reflection into off-node user angles.  The sine (U, V) system is not
    excited, so its part is zero. */
 vdisort::surface_reflection vdisort_surface(const setup& c, const ConstVectorView& mu_out, mistake m = mistake::none) {
@@ -389,12 +390,15 @@ vdisort::surface_reflection vdisort_surface(const setup& c, const ConstVectorVie
   Vector      streams(N), weights(N), abs_mu_out(nout);
   Legendre::PositiveDoubleGaussLegendre(streams, weights);
   for (Index i = 0; i < nout; i++) abs_mu_out[i] = std::abs(mu_out[i]);
-  constexpr Numeric no_beam = std::numeric_limits<Numeric>::quiet_NaN();
 
+  const auto from_model = [&](const disort_test::model_surface& ground) {
+    return vdisort::fourier_reflection(
+        ground.into(mu_out), disort_test::surface_frequency, 1, streams, std::numeric_limits<Numeric>::quiet_NaN());
+  };
   if (const auto* f = std::get_if<polradtran::fresnel_surface>(&c.g))
-    return vdisort::brdf::fresnel_fourier_modes(f->refractive_index, 1, abs_mu_out, streams, no_beam);
+    return from_model(disort_test::model_surface{disort_test::fresnel{f->refractive_index}});
   if (const auto* l = std::get_if<polradtran::lambertian_surface>(&c.g))
-    return vdisort::brdf::lambertian_fourier_modes(l->albedo, 1, abs_mu_out, streams, no_beam);
+    return from_model(disort_test::model_surface{disort_test::lambertian{l->albedo}});
 
   const auto&                 rho = std::get<discrete_reflection>(c.g).rho;
   vdisort::surface_reflection out(1, nout, N);

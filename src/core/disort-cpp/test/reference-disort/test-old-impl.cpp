@@ -1,12 +1,13 @@
 #include <arts_constants.h>
-#include <disort-brdf.h>
 #include <disort.h>
+#include <disort_surface.h>
 #include <legendre.h>
 
 #include <iomanip>
 #include <iostream>
 #include <ranges>
 
+#include "../surface-models.h"
 #include "artstime.h"
 #include "cdisort/cdisort.h"
 #include "configtypes.h"
@@ -189,8 +190,13 @@ void test_flat() try {
   b_pos[0] = 1;
   Vector streams(NQuad_ / 2), weights(NQuad_ / 2);
   Legendre::PositiveDoubleGaussLegendre(streams, weights);
-  const auto surface = disort::brdf::lambertian_fourier_modes(1.0, 1, streams, streams, mu0);
-  Matrix     s_poly_coeffs(tau_arr.size(), 2);
+  const auto surface =
+      disort::fourier_reflection(disort_test::model_surface{disort_test::lambertian{1.0}}.into(streams),
+                                 disort_test::surface_frequency,
+                                 1,
+                                 streams,
+                                 mu0);
+  Matrix s_poly_coeffs(tau_arr.size(), 2);
   for (auto&& v : s_poly_coeffs) v = std::array{172311.79936609, -102511.4417051};
   const Vector f_arr{Leg_coeffs_all[joker, NQuad_]};
 

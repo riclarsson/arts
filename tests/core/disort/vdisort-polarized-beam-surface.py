@@ -13,8 +13,8 @@ A. Single scattering of a polarized beam in an optically thin Rayleigh
    is zero, so its formal solution is exactly the single-scattering integral,
    tabulated below from an independent evaluation with the dipole field
    E_out = E_in - k_out (k_out . E_in) projected on the meridional bases.
-B. The polarization structure of VDISORT's raw polarized Cox-Munk
-   reflection, M / M00, against tabulated values of the reflection of the
+B. The polarization structure of the Cox-Munk surface model's reflection,
+   M / M00, against tabulated values of the reflection of the
    fields by the specular facet (Fresnel amplitudes in the facet's s and p
    directions, projected on the meridional bases).  The scalar M00 (the facet
    slope distribution and shadowing) is DISORT's, validated against the
@@ -116,7 +116,7 @@ def test_polarized_beam_single_scattering():
 
 
 def test_cox_munk_polarization_structure():
-    """B. VDISORT's raw polarized Cox-Munk matrix M / M00 at one geometry per refractive index."""
+    """B. The Cox-Munk matrix M / M00 at one geometry per refractive index."""
     cases = {
         (1.34, 0.7, 0.5, 0.4): [
             [1.0, -0.83251026003135, 0.54322552353009, 0.0],
@@ -138,7 +138,7 @@ def test_cox_munk_polarization_structure():
         ],
     }
     for (n, mu_out, mu_in, azimuth), expected in cases.items():
-        raw = np.asarray(vd.cox_munk_reflection(mu_out, mu_in, azimuth, 7.0, complex(n), True))
+        raw = np.asarray(arts.CoxMunkSurfaceScatterer.brdf(mu_out, mu_in, azimuth, 7.0, complex(n), True))
         worst = np.abs(raw / raw[0, 0] - expected).max()
         print(f"B. Cox-Munk, n = {n}: max |raw / raw_00 - expected| = {worst:.1e}")
         assert worst < 1e-12, (n, worst)
@@ -150,8 +150,14 @@ def test_beam_reflection_by_cox_munk():
     wind, n_index = 7.0, complex(1.5, 0.3)
     mu0, phi0, depth = 0.6, 0.4, 1e-12
     streams = np.asarray(arts.math.pdleggauss(nquad)[0])
-    modes = vd.cox_munk_fourier_modes(
-        wind, n_index, True, nfourier, streams, streams, mu0, azimuth_quadrature_points=2000
+    models = arts.MapOfSurfaceScatteringModel()
+    models.add("sea", arts.CoxMunkSurfaceScatterer("wind speed", "n", "k"))
+    field = arts.SurfaceField()
+    field.ellipsoid = [6.4e6, 6.4e6]
+    field["wind speed"], field["n"], field["k"] = wind, n_index.real, n_index.imag
+    modes = vd.SurfaceReflection.from_surf_models(
+        models, field, arts.SurfaceSpectralField(), 0.0, 0.0, 6e14, nfourier, streams, streams, mu0,
+        azimuth_quadrature_points=2000,
     )
     phi_out = np.array([0.0, 0.4, 1.2, 2.5, np.pi, 4.0, 5.5])
     n = nquad // 2
@@ -179,7 +185,7 @@ def test_beam_reflection_by_cox_munk():
         ref = np.zeros((len(phi_out), n, 4))
         mirrored = np.zeros_like(ref)  # at the mirrored relative azimuth, which must miss
         for i, m in enumerate(mu):
-            g = np.array([np.asarray(vd.cox_munk_reflection(m, mu0, a, wind, n_index, True)) @ stokes for a in grid])
+            g = np.array([np.asarray(arts.CoxMunkSurfaceScatterer.brdf(m, mu0, a, wind, n_index, True)) @ stokes for a in grid])
             coef = np.fft.rfft(g, axis=0) / ngrid
             series = lambda rel: coef[0].real + sum(
                 2 * (coef[j].real * np.cos(j * rel) - coef[j].imag * np.sin(j * rel)) for j in range(1, nfourier)
