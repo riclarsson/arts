@@ -67,7 +67,10 @@ surface_reflection fourier_reflection(const surface_scattering::HorizontalSurfac
         azimuth_quadrature_points);
 
   const bool  beam = not std::isnan(mu0);
-  const Index n_in = mu_in.size(), n_azimuth = azimuth_quadrature_points;
+  const Index n_in = mu_in.size();
+
+  // One azimuth is as good as any for a reflection that is the same at all
+  const Index n_azimuth = surface.dependence().azimuth ? azimuth_quadrature_points : 1;
 
   surface_reflection out(surface.diffuse() ? number_of_modes : 0, surface.directions(), n_in, mu0, surface.specular());
 
@@ -92,13 +95,17 @@ surface_reflection fourier_reflection(const surface_scattering::HorizontalSurfac
     }
 
   // The ordinary cosine and sine coefficients (1 / 2 pi) int R cos(m phi) dphi of mode m, by the rule on [0, 2 pi],
-  // with the factor 2 (2 - delta_m0); the sine one also with sine_sign
+  // with the factor 2 (2 - delta_m0); the sine one also with sine_sign.  The constant part of R is in the cosine
+  // coefficient of mode 0 only, and is taken out of the sums.
   const auto ordinary = [&](const Index i, const Index j, const Index m, const Numeric sine_sign) {
     std::pair<rtepack::muelmat, rtepack::muelmat> cs{rtepack::muelmat{0.0}, rtepack::muelmat{0.0}};
+    const rtepack::muelmat                        constant = rho[i, j, 0];
     for (Index k = 0; k < n_azimuth; k++) {
-      cs.first  += weights[k] * cosine[m, k] * rho[i, j, k];
-      cs.second += weights[k] * sine[m, k] * rho[i, j, k];
+      const rtepack::muelmat varying  = rho[i, j, k] - constant;
+      cs.first                       += weights[k] * cosine[m, k] * varying;
+      cs.second                      += weights[k] * sine[m, k] * varying;
     }
+    if (m == 0) cs.first += constant;
     const Numeric factor  = 2.0 * (m == 0 ? 1.0 : 2.0);
     cs.first             *= factor;
     cs.second            *= sine_sign * factor;

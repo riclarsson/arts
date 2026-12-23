@@ -59,11 +59,16 @@ std::array<Numeric, 4> RPVBRDF::derivatives(const Numeric mu_out, const Numeric 
           -rho0 * minnaert * x.phase / (1.0 + x.distance)};
 }
 
+SurfaceDependence RPVSurfaceScatterer::dependence(const SurfaceSpectralField& surf_spectral_field) const {
+  return {.frequency = in_spectral_field({rho0, kappa, asymmetry, hotspot}, surf_spectral_field), .azimuth = true};
+}
+
 SurfaceScatteringModelProperties RPVSurfaceScatterer::get_surface_scattering_model_properties(
-    const SurfacePoint&                  surf_point,
-    const SurfaceSpectralField&          surf_spectral_field,
-    const Numeric                        lat,
-    const Numeric                        lon,
+    const SurfacePoint&         surf_point,
+    const SurfaceSpectralField& surf_spectral_field,
+    const Numeric               lat,
+    const Numeric               lon,
+    const Numeric /*n_above*/,
     const AscendingGrid&                 f_grid,
     const Vector&                        za_inc_grid,
     const Vector&                        aa_inc_grid,

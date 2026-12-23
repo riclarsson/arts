@@ -64,11 +64,18 @@ std::array<Numeric, 3> HapkeBRDF::derivatives(const Numeric mu_out, const Numeri
                      single_scat_albedo * x.h_in * x.h_out * dlogh_dgamma * dgamma)};
 }
 
+SurfaceDependence HapkeSurfaceScatterer::dependence(const SurfaceSpectralField& surf_spectral_field) const {
+  return {
+      .frequency = in_spectral_field({opposition_amplitude, opposition_width, single_scat_albedo}, surf_spectral_field),
+      .azimuth   = true};
+}
+
 SurfaceScatteringModelProperties HapkeSurfaceScatterer::get_surface_scattering_model_properties(
-    const SurfacePoint&                  surf_point,
-    const SurfaceSpectralField&          surf_spectral_field,
-    const Numeric                        lat,
-    const Numeric                        lon,
+    const SurfacePoint&         surf_point,
+    const SurfaceSpectralField& surf_spectral_field,
+    const Numeric               lat,
+    const Numeric               lon,
+    const Numeric /*n_above*/,
     const AscendingGrid&                 f_grid,
     const Vector&                        za_inc_grid,
     const Vector&                        aa_inc_grid,

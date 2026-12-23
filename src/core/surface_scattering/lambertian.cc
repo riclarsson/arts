@@ -8,11 +8,16 @@ namespace surface_scattering {
 
 LambertianSurfaceScatterer::LambertianSurfaceScatterer(String reflectivity_) : reflectivity(std::move(reflectivity_)) {}
 
+SurfaceDependence LambertianSurfaceScatterer::dependence(const SurfaceSpectralField& surf_spectral_field) const {
+  return {.frequency = in_spectral_field({reflectivity}, surf_spectral_field), .azimuth = false};
+}
+
 SurfaceScatteringModelProperties LambertianSurfaceScatterer::get_surface_scattering_model_properties(
-    const SurfacePoint&                  surf_point,
-    const SurfaceSpectralField&          surf_spectral_field,
-    Numeric                              lat,
-    Numeric                              lon,
+    const SurfacePoint&         surf_point,
+    const SurfaceSpectralField& surf_spectral_field,
+    Numeric                     lat,
+    Numeric                     lon,
+    Numeric /*n_above*/,
     const AscendingGrid&                 f_grid,
     const Vector&                        za_inc_grid,
     const Vector&                        aa_inc_grid,
@@ -38,12 +43,11 @@ SurfaceScatteringModelProperties LambertianSurfaceScatterer::get_surface_scatter
   };
 
   const ModelParameter parameter(reflectivity, surf_point, surf_spectral_field, f_grid, lat, lon);
-  const auto [r, dr] = limited_reflectivity(parameter.values);
 
-  SurfaceScatteringModelProperties out = properties(r, 1.0);
+  SurfaceScatteringModelProperties out = properties(reflectivities(parameter), 1.0);
   out.derivatives.resize(derivatives.size());
   for (Size k = 0; k < derivatives.size(); k++) {
-    if (derivatives[k].key == parameter.key) out.derivatives[k] = properties(dr, 0.0);
+    if (derivatives[k].key == parameter.key) out.derivatives[k] = properties(Vector(f_grid.size(), 1.0), 0.0);
   }
   return out;
 }

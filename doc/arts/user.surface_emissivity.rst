@@ -3,17 +3,23 @@
 Empirical microwave surface emissivity
 #######################################
 
-ARTS provides the TESSEM2 and TELSEM2 empirical microwave emissivity models
-through the ``Tessem`` and ``Telsem`` options of
-:meth:`~pyarts3.workspace.Workspace.spectral_surf_refl_agendaSet`.  Load their model data
-with :class:`~pyarts3.arts.TessemNN` or
-:class:`~pyarts3.arts.TelsemAtlas`, or with the corresponding workspace ASCII
-reader methods.
-
-The same reflectances are available as the models
-:class:`~pyarts3.arts.TessemSurfaceScatterer` and
+ARTS provides the TESSEM2 and TELSEM2 empirical microwave emissivity models as
+the surface scattering models :class:`~pyarts3.arts.TessemSurfaceScatterer` and
 :class:`~pyarts3.arts.TelsemSurfaceScatterer` of ``surf_models``, which can mix
-ocean and land by masks (see :doc:`user.surface_scattering`).
+ocean and land by masks (see :doc:`user.surface_scattering`).  Load their model
+data with :class:`~pyarts3.arts.TessemNN` or
+:class:`~pyarts3.arts.TelsemAtlas`, or with the corresponding workspace ASCII
+reader methods:
+
+.. code-block:: python
+
+  ws.surf_models = arts.MapOfSurfaceScatteringModel()
+  ws.surf_models.add("ocean", arts.TessemSurfaceScatterer(neth, netv))
+  ws.surf_field["ocean"] = 1.0
+  ws.surf_field["t"] = 285.0
+  ws.surf_field["wind speed"] = 7.0
+  ws.surf_field["salinity"] = 0.035
+  ws.spectral_rad_surf_agendaSet(option="SurfaceScatteringModelSpecularOnly")
 
 TESSEM2
 *******
@@ -39,8 +45,8 @@ the ray point and local surface normal.
 Surface-boundary behavior
 *************************
 
-Both agenda options return polarized specular reflectance.  Thermal emission
-is supplied by the closed-surface agenda, which applies Kirchhoff consistency.
+Both models are polarized mirrors.  They emit what they do not reflect of the
+radiation that ``spectral_rad_closed_surf_agenda`` gives.
 
 The models give the vertical and horizontal reflectances but not the phase
 between the two reflected amplitudes, which the U and V elements of the

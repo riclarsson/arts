@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <utility>
 
 namespace surface_scattering {
@@ -27,22 +28,33 @@ HorizontalSurface::HorizontalSurface(const MapOfSurfaceScatteringModel& models_,
                                      const SurfaceSpectralField&        surf_spectral_field_,
                                      const Numeric                      lat_,
                                      const Numeric                      lon_,
+                                     const Numeric                      n_above_,
                                      const ConstVectorView&             mu_out)
     : models(models_),
       surf_spectral_field(surf_spectral_field_),
       surf_point(surf_field.at(lat_, lon_)),
       lat(lat_),
       lon(lon_),
+      n_above(n_above_),
       za_out(zenith_angles(mu_out)) {
   surf_point.normal = {180.0, 0.0};  // Into the ground
 
   // The models have the same parts at all frequencies, so they tell which without any
   const Vector one_direction{0.0};
-  const auto   properties = models.get_surface_scattering_model_properties(
-      surf_point, surf_spectral_field, lat, lon, AscendingGrid{}, one_direction, one_direction, za_out, one_direction);
+  const auto   properties = models.get_surface_scattering_model_properties(surf_point,
+                                                                           surf_spectral_field,
+                                                                           lat,
+                                                                           lon,
+                                                                           n_above,
+                                                                           AscendingGrid{},
+                                                                           one_direction,
+                                                                           one_direction,
+                                                                           za_out,
+                                                                           one_direction);
 
   has_diffuse  = properties.brdf_matrix_diffuse.has_value();
   has_specular = properties.brdf_matrix_specular.has_value();
+  depends      = models.dependence(surf_point, surf_spectral_field);
 
   if (not has_diffuse and not specular())
     arts::user_error(
@@ -59,6 +71,23 @@ The properties at the surface: {:B,}
         surf_point.keys());
 }
 
+std::vector<Size> HorizontalSurface::first_alike(const ConstVectorView& mu0) const {
+  std::vector<Size> out(mu0.size());
+  std::iota(out.begin(), out.end(), Size{0});
+  if (depends.frequency) return out;
+
+  std::vector<Size> found;
+  for (Size& i : out) {
+    const auto first = stdr::find_if(
+        found, [&](const Size j) { return mu0[i] == mu0[j] or (std::isnan(mu0[i]) and std::isnan(mu0[j])); });
+    if (first == found.end())
+      found.push_back(i);
+    else
+      i = *first;
+  }
+  return out;
+}
+
 HorizontalReflection HorizontalSurface::reflection(const Numeric          freq,
                                                    const ConstVectorView& mu_in,
                                                    const ConstVectorView& azimuth) const {
@@ -72,7 +101,7 @@ HorizontalReflection HorizontalSurface::reflection(const Numeric          freq,
   }
 
   const auto properties = models.get_surface_scattering_model_properties(
-      surf_point, surf_spectral_field, lat, lon, AscendingGrid{freq}, za_in, aa_in, za_out, Vector{0.0});
+      surf_point, surf_spectral_field, lat, lon, n_above, AscendingGrid{freq}, za_in, aa_in, za_out, Vector{0.0});
 
   HorizontalReflection out;
   if (has_diffuse) {

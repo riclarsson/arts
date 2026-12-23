@@ -13,9 +13,9 @@ namespace surface_scattering {
 
 /** Flat-scalar (specular) surface scattering model.
  *
- * Mirrors the workspace method spectral_surf_reflFlatScalar.  The scalar
- * reflectivity R in [0, 1] (clamped) is a property of the spectral surface
- * field or of the surface field, see ModelParameter.
+ * An isotropic mirror: a power reflectance has no phase between the two
+ * polarizations.  The scalar reflectivity R in [0, 1] is a property of the
+ * spectral surface field or of the surface field, see ModelParameter.
  *
  *   BRDF_specular       = rtepack::power_reflectance(R) = diag(R, R, -R, -R) in the plane of incidence, at all angles
  *   emissivity_specular = I4 - BRDF_specular
@@ -24,7 +24,7 @@ namespace surface_scattering {
  */
 struct FlatScalarSurfaceScatterer {
   /// Name of the scalar reflectivity in surf_spectral_field or surf_field.
-  /// Values are expected in [0, 1]; out-of-range values are clamped.
+  /// Values must be in [0, 1].
   String reflectivity{};
 
   FlatScalarSurfaceScatterer() = default;
@@ -35,11 +35,15 @@ struct FlatScalarSurfaceScatterer {
   FlatScalarSurfaceScatterer& operator=(const FlatScalarSurfaceScatterer&)     = default;
   FlatScalarSurfaceScatterer& operator=(FlatScalarSurfaceScatterer&&) noexcept = default;
 
+  /// What the reflection changes with, besides the angles to the normal
+  [[nodiscard]] SurfaceDependence dependence(const SurfaceSpectralField& surf_spectral_field) const;
+
   [[nodiscard]] SurfaceScatteringModelProperties get_surface_scattering_model_properties(
       const SurfacePoint&                  surf_point,
       const SurfaceSpectralField&          surf_spectral_field,
       Numeric                              lat,
       Numeric                              lon,
+      Numeric                              n_above,
       const AscendingGrid&                 f_grid,
       const Vector&                        za_inc_grid,
       const Vector&                        aa_inc_grid,

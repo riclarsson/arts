@@ -28,9 +28,18 @@ template <typename T> void model_interface(py::class_<T>& c, const char* doc) {
          const Vector&               za_inc_grid,
          const Vector&               aa_inc_grid,
          const Vector&               za_scat_grid,
-         const Vector&               aa_scat_grid) {
-        return self.get_surface_scattering_model_properties(
-            surf_point, surf_spectral_field, lat, lon, f_grid, za_inc_grid, aa_inc_grid, za_scat_grid, aa_scat_grid);
+         const Vector&               aa_scat_grid,
+         Numeric                     n_above) {
+        return self.get_surface_scattering_model_properties(surf_point,
+                                                            surf_spectral_field,
+                                                            lat,
+                                                            lon,
+                                                            n_above,
+                                                            f_grid,
+                                                            za_inc_grid,
+                                                            aa_inc_grid,
+                                                            za_scat_grid,
+                                                            aa_scat_grid);
       },
       "surf_point"_a,
       "surf_spectral_field"_a,
@@ -41,6 +50,7 @@ template <typename T> void model_interface(py::class_<T>& c, const char* doc) {
       "aa_inc_grid"_a,
       "za_scat_grid"_a,
       "aa_scat_grid"_a,
+      "n_above"_a = 1.0,
       doc);
 }
 }  // namespace
@@ -82,8 +92,7 @@ Parameters
 ----------
 reflectivity : str
     Name of the reflectivity, a property of the spectral surface field or of
-    the surface field.  Values are expected in [0, 1]; values outside this
-    range are clamped at runtime.
+    the surface field.  Values must be in [0, 1].
 )")
       .def_rw("reflectivity",
               &LambertianSurfaceScatterer::reflectivity,
@@ -101,9 +110,9 @@ The model holds its name.
   // FresnelSurfaceScatterer
   //
   py::class_<FresnelSurfaceScatterer> fss(m, "FresnelSurfaceScatterer");
-  fss.def(py::init<String, Numeric, String>(),
+  fss.def(py::init<String, std::optional<Numeric>, String>(),
           "refractive_index"_a,
-          "n1"_a                    = 1.0,
+          "n1"_a                    = py::none(),
           "refractive_index_imag"_a = "",
           R"(Create a Fresnel surface scatterer.
 
@@ -113,8 +122,9 @@ refractive_index : str
     Name of the (real part of the) refractive index of the surface (medium 2),
     a property of the spectral surface field or of the surface field.  Values
     must be positive.
-n1 : float
+n1 : float or None
     Refractive index of the medium the radiation propagates in (must be > 0).
+    None, it is that of the ray at the surface.
 refractive_index_imag : str
     Name of the imaginary part of the refractive index of the surface, which
     is positive if it absorbs.  Empty, there is none.
@@ -123,9 +133,10 @@ refractive_index_imag : str
           "refractive_index",
           &FresnelSurfaceScatterer::refractive_index,
           "Name of the refractive index of the surface (medium 2) in the spectral surface field or the surface field\n\n.. :class:`str`")
-      .def_rw("n1",
-              &FresnelSurfaceScatterer::n1,
-              "Refractive index of the medium the radiation propagates in\n\n.. :class:`~pyarts3.arts.Numeric`")
+      .def_rw(
+          "n1",
+          &FresnelSurfaceScatterer::n1,
+          "Refractive index of the medium the radiation propagates in, or None for that of the ray at the surface\n\n.. :class:`~pyarts3.arts.Numeric | None`")
       .def_rw("refractive_index_imag",
               &FresnelSurfaceScatterer::refractive_index_imag,
               "Name of the imaginary part of the refractive index of the surface, or empty\n\n.. :class:`str`");
@@ -136,8 +147,9 @@ refractive_index_imag : str
 The refractive index of the surface (medium 2) is a property of the
 :class:`~pyarts3.arts.SurfaceSpectralField` or, if it does not depend on
 frequency, of the :class:`~pyarts3.arts.SurfaceField`.  The model holds its
-name, or the names of its real and imaginary parts, and the refractive index
-``n1`` of the incident medium (default 1.0).
+name, or the names of its real and imaginary parts.  The refractive index of
+the incident medium is that of the ray at the surface, unless the model has
+one in ``n1``.
 The model fills the specular BRDF and the complementary emissivity, both at
 the incidence angle to the normal of the surface point; the diffuse tensors
 are None.
@@ -155,8 +167,7 @@ Parameters
 ----------
 reflectivity : str
     Name of the scalar reflectivity, a property of the spectral surface field
-    or of the surface field.  Values are expected in [0, 1]; values outside
-    this range are clamped at runtime.
+    or of the surface field.  Values must be in [0, 1].
 )")
       .def_rw("reflectivity",
               &FlatScalarSurfaceScatterer::reflectivity,
@@ -168,9 +179,12 @@ reflectivity : str
 The scalar reflectivity is a property of the
 :class:`~pyarts3.arts.SurfaceSpectralField` or, if it does not depend on
 frequency, of the :class:`~pyarts3.arts.SurfaceField`.  The model holds its
-name.  The model fills the specular BRDF, ``diag(R, R, -R, -R)`` as in
-:meth:`~pyarts3.workspace.Workspace.spectral_surf_reflFlatScalar` in the plane
-of incidence, and the complementary emissivity; the diffuse tensors are None.
+name.  The model fills the specular BRDF, which is ``diag(R, R, -R, -R)`` in
+the plane of incidence, and the complementary emissivity; the diffuse tensors
+are None.
+
+A power reflectance has no phase between the two polarizations, so this is an
+isotropic mirror, which reverses circular polarization.
 )";
 
   //
@@ -203,11 +217,15 @@ netv : TessemNN
   model_interface(tss, "Compute bulk surface scattering properties for this TESSEM model");
   tss.doc() = R"(TESSEM (specular) ocean surface scattering model.
 
-The reflectance is that of
-:meth:`~pyarts3.workspace.Workspace.spectral_surf_reflTessem`, from the
-temperature and the properties ``"wind speed"`` [m/s] and ``"salinity"``
-[kg/kg] of the surface point.  The model fills the specular BRDF and the
-complementary emissivity; the diffuse tensors are None.
+The emissivity is that of TESSEM2 from the temperature and the properties
+``"wind speed"`` [m/s] and ``"salinity"`` [kg/kg] of the surface point.  The
+model fills the specular BRDF and the complementary emissivity; the diffuse
+tensors are None.
+
+The model gives the power reflectances of the two polarizations but not the
+phase between them, so the U and V diagonal elements in the plane of incidence
+are minus the geometric mean of the two, as for a loss-free Fresnel surface
+below the Brewster angle.
 )";
   generic_interface(tss);
 
@@ -240,10 +258,14 @@ max_distance : float
   model_interface(tls, "Compute bulk surface scattering properties for this TELSEM model");
   tls.doc() = R"(TELSEM (specular) land surface scattering model.
 
-The reflectance is that of
-:meth:`~pyarts3.workspace.Workspace.spectral_surf_reflTelsem`, from the atlas
-at the position of the surface point.  The model fills the specular BRDF and
-the complementary emissivity; the diffuse tensors are None.
+The emissivity is that of the TELSEM2 atlas at the position of the surface
+point, interpolated in frequency and incidence angle.  The model fills the
+specular BRDF and the complementary emissivity; the diffuse tensors are None.
+
+The model gives the power reflectances of the two polarizations but not the
+phase between them, so the U and V diagonal elements in the plane of incidence
+are minus the geometric mean of the two, as for a loss-free Fresnel surface
+below the Brewster angle.
 )";
   generic_interface(tls);
 

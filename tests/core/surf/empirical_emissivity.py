@@ -15,21 +15,21 @@ ev = np.asarray(vertical(model_input))
 np.testing.assert_allclose(eh, [0.395911], atol=1e-6, rtol=0)
 np.testing.assert_allclose(ev, [0.374513], atol=1e-6, rtol=0)
 
-# Exercise the ARTS 3 surface-field integration, including agenda setup.
-ws = pyarts.Workspace()
-ws.freq_grid = [1.0e10]
-ws.surf_fieldEarth()
-ws.surf_field["t"] = model_input[3]
-ws.surf_field["wind speed"] = model_input[2]
-ws.surf_field["salinity"] = model_input[4]
-ws.ray_point.pos = [0.0, 0.0, 0.0]
-ws.ray_point.los = [180.0, 0.0]
-ws.tessem_neth = horizontal
-ws.tessem_netv = vertical
-ws.spectral_surf_refl_agendaSet(option="Tessem")
-ws.spectral_surf_refl_agendaExecute()
+# The reflection of the surface model.
+point = pyarts.arts.SurfacePoint()
+point.normal = [180.0, 0.0]
+point.temperature = model_input[3]
+point["wind speed"] = model_input[2]
+point["salinity"] = model_input[4]
 
-r = np.asarray(ws.spectral_surf_refl[0])
+
+def reflectance(model, lat, lon, freq, angle):
+    properties = model.get_surface_scattering_model_properties(
+        point, pyarts.arts.SurfaceSpectralField(), lat, lon, [freq], [angle], [0.0], [angle], [180.0])
+    return np.asarray(properties.brdf_matrix_specular)[0, 0, 0, 0, 0]
+
+
+r = reflectance(pyarts.arts.TessemSurfaceScatterer(horizontal, vertical), 0.0, 0.0, 1.0e10, 0.0)
 rv = 1.0 - ev[0]
 rh = 1.0 - eh[0]
 np.testing.assert_allclose(r[0, 0], 0.5 * (rv + rh), atol=1e-12)
@@ -44,9 +44,5 @@ np.testing.assert_allclose(
     atlas.emissivity(lat, lon, 53.0, 19.35e9), [0.90, 0.80], atol=1e-12
 )
 
-ws.telsem_atlas = atlas
-ws.ray_point.pos = [0.0, lat, lon]
-ws.ray_point.los = [127.0, 0.0]
-ws.freq_grid = [19.35e9]
-ws.spectral_surf_refl_agendaSet(option="Telsem")
-ws.spectral_surf_refl_agendaExecute()
+r = reflectance(pyarts.arts.TelsemSurfaceScatterer(atlas), lat, lon, 19.35e9, 53.0)
+np.testing.assert_allclose([r[0, 0] + r[0, 1], r[0, 0] - r[0, 1]], [0.10, 0.20], atol=1e-12)

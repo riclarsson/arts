@@ -23,7 +23,10 @@ surface_reflection fourier_reflection(const surface_scattering::HorizontalSurfac
         azimuth_quadrature_points);
 
   const bool  beam = not std::isnan(mu0);
-  const Index n_in = mu_in.size(), n_azimuth = azimuth_quadrature_points;
+  const Index n_in = mu_in.size();
+
+  // One azimuth is as good as any for a reflection that is the same at all
+  const Index n_azimuth = surface.dependence().azimuth ? azimuth_quadrature_points : 1;
 
   surface_reflection out(surface.diffuse() ? number_of_modes : 0, surface.directions(), n_in, mu0, surface.specular());
 

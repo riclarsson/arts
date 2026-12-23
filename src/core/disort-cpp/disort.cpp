@@ -6,7 +6,6 @@
 #include <debug.h>
 #include <legendre.h>
 #include <matpack.h>
-#include <matpack_mdspan_helpers_eigen.h>
 #include <time_report.h>
 #include <xml.h>
 
@@ -1236,6 +1235,18 @@ void main_data::update_all(const Numeric I0_) {
   rad_field();
 }
 
+void main_data::update_boundaries() {
+  ARTS_TIME_REPORT
+
+  if (I0_orig != 1) {
+    // The beam is scaled to unit strength, which is only valid while the boundaries are zero
+    update_all();
+  } else {
+    solve_for_coefs();
+    rad_field();
+  }
+}
+
 main_data::main_data(const Index NLayers_,
                      const Index NQuad_,
                      const Index NLeg_,
@@ -2036,10 +2047,15 @@ void main_data::gridded_flux(VectorView flux_up,
   }
 }
 
-ConstMatrixView main_data::layer_um(Size l) const {
-  assert(l < static_cast<Size>(NLayers));
+void main_data::fourier_modes(MatrixView out, const Numeric tau) const {
+  const Index   l          = tau_index(tau);
+  const Numeric scaled_tau = scaled_tau_arr_with_0[l + 1] - (tau_arr[l] - tau) * scale_tau[l];
 
-  return um[l];
+  for (Index m = 0; m < NFourier; ++m) {
+    homogeneous_field(out[m], m, l, scaled_tau);
+    for (Index state = 0; state < NQuad; ++state)
+      out[m, state] = I0_orig * (out[m, state] + particular(m, l, state, scaled_tau));
+  }
 }
 
 void main_data::gridded_u(Tensor3View out, const Vector& phi) const {
@@ -2114,20 +2130,11 @@ void main_data::ungridded_u(Tensor3View out, const AscendingGrid& tau, const Vec
   const Index Nphi = phi.size();
   Matrix      cp(Nphi, NFourier);
   for (Size p = 0; p < phi.size(); p++) {
-    for (Index m = 0; m < NFourier; m++) { cp[p, m] = I0_orig * std::cos(static_cast<Numeric>(m) * (phi0 - phi[p])); }
+    for (Index m = 0; m < NFourier; m++) { cp[p, m] = std::cos(static_cast<Numeric>(m) * (phi0 - phi[p])); }
   }
 
-  Index l = tau_index(tau.front());
   for (Size il = 0; il < tau.size(); il++) {
-    while (tau[il] > tau_arr[l]) l++;
-
-    const Numeric scaled_tau_arr_l = scaled_tau_arr_with_0[l + 1];
-    const Numeric scaled_tau       = scaled_tau_arr_l - (tau_arr[l] - tau[il]) * scale_tau[l];
-
-    for (Index m = 0; m < NFourier; ++m) {
-      homogeneous_field(um[m], m, l, scaled_tau);
-      for (Index state = 0; state < NQuad; ++state) um[m, state] += particular(m, l, state, scaled_tau);
-    }
+    fourier_modes(um, tau[il]);
 
     static_assert(matpack::einsum_optpath<"pi", "im", "pm">(),
                   "On Failure, the einsum has been changed to not use optimal path");
@@ -2162,15 +2169,14 @@ coupling_result couple(main_data&    atmosphere,
 
   MatrixView  atm_up       = atmosphere.upward_boundary();
   MatrixView  subsurf_down = subsurface.downward_boundary();
-  const Size  NLayer       = atmosphere.tau().size();
   const Size  Nquad        = atmosphere.mu().size();
   const Size  N            = Nquad / 2;
   const Size  Nfourier     = atm_up.nrows();
   const Size  nbrdfs       = atmosphere.surface().modes();
   const bool  specular     = atmosphere.surface().has_specular();
-  const Size  nreflect     = specular ? Nfourier : nbrdfs;  // The specular part reflects in every mode
-  const Range front        = rf(N);
-  const Range back         = rb(N);
+  const Size  nreflect     = specular ? Nfourier : std::min(nbrdfs, Nfourier);  // A mirror reflects in every mode
+  const Range up           = rf(N);
+  const Range down         = rb(N);
 
   if (Nquad != subsurface.mu().size())
     arts::user_error(
@@ -2180,53 +2186,69 @@ coupling_result couple(main_data&    atmosphere,
                      atm_up.shape(),
                      subsurf_down.shape());
 
-  coupling_result   out{};
-  Matrix            res(Nfourier, Nquad), atm_sum(Nfourier, N), subsurf_sum(Nfourier, N);
-  StridedMatrixView atm_res = res[joker, front], subsurf_res = res[joker, back];
-  auto              eatm_sum     = matpack::eigen::as_eigen(atm_sum);
-  auto              esubsurf_sum = matpack::eigen::as_eigen(subsurf_sum);
+  // The Fourier modes of each model are relative to the azimuth of its beam
+  if (Nfourier > 1 and atmosphere.beam_azimuth() != subsurface.beam_azimuth()) {
+    if (subsurface.beam_source() == 0) {
+      subsurface.beam_azimuth() = atmosphere.beam_azimuth();
+    } else if (atmosphere.beam_source() == 0) {
+      atmosphere.beam_azimuth() = subsurface.beam_azimuth();
+    } else {
+      arts::user_error("The beams of the coupled models must have the same azimuth, got {} vs {} radians",
+                       atmosphere.beam_azimuth(),
+                       subsurface.beam_azimuth());
+    }
+  }
 
-  const Tensor3 ImR = [&] {
-    Tensor3 R(nreflect, N, N, 0.0);
+  const Tensor3 R = [&] {
+    Tensor3 x(nreflect, N, N, 0.0);
 
     for (Size m = 0; m < nreflect; ++m) {
       if (m < nbrdfs)
         einsum<"ij", "", "ij", "j", "j">(
-            R[m], -(1 + (m == 0)), atmosphere.surface().brdf()[m], atmosphere.mu()[rf(N)], atmosphere.weights());
-      if (specular) diagonal(R[m]) -= atmosphere.surface().specular();
-      diagonal(R[m]) += 1.0;
+            x[m], 1 + (m == 0), atmosphere.surface().brdf()[m], atmosphere.mu()[up], atmosphere.weights());
+      if (specular) diagonal(x[m]) += atmosphere.surface().specular();
     }
 
-    return R;
+    return x;
   }();
 
+  coupling_result out{};
+  Matrix          above(Nfourier, Nquad), beneath(Nfourier, Nquad);        // The radiance on each side
+  Matrix          new_atm_up(Nfourier, N), new_subsurf_down(Nfourier, N);  // The new boundary conditions
+  Vector          difference(N);
+
   for (; out.iterations < max_iterations and not out.converged; out.iterations++) {
-    res = atmosphere.layer_um(NLayer - 1);
-    clamp(res, 0.0, std::numeric_limits<Numeric>::max());
-    eatm_sum.noalias() = relaxation * atm_res + (1 - relaxation) * atm_up;
+    atmosphere.fourier_modes(above, atmosphere.tau().back());
+    subsurface.fourier_modes(beneath, 0.0);
 
-    // The atmosphere-to-subsurface transmission factor is 1-R; the atmosphere applies the same to the subsurface
-    // radiance that it takes as its upward boundary.
-    for (Size m = 0; m < nreflect; ++m) { eatm_sum.row(m) = ImR[m] * eatm_sum.row(m); }
+    // Mode 0 is the mean radiance over the azimuth, which is not negative.  The other modes have either sign.
+    auto mean_above = above[0], mean_beneath = beneath[0];
+    clamp(mean_above, 0.0, std::numeric_limits<Numeric>::max());
+    clamp(mean_beneath, 0.0, std::numeric_limits<Numeric>::max());
 
-    res = subsurface.layer_um(0);
-    clamp(res, 0.0, std::numeric_limits<Numeric>::max());
-    esubsurf_sum.noalias() = relaxation * subsurf_res + (1 - relaxation) * subsurf_down;
+    // (1 - R) above + R beneath enters the subsurface.  The atmosphere's solver does the same for its side.
+    new_atm_up       = beneath[joker, up];
+    new_subsurf_down = above[joker, down];
+    for (Size m = 0; m < nreflect; ++m) {
+      difference  = new_atm_up[m];
+      difference -= new_subsurf_down[m];
+      mult(new_subsurf_down[m], R[m], difference, 1.0, 1.0);
+    }
 
-    out.max_relative_change = std::max(copy_maxreliff(atm_sum, subsurf_down), copy_maxreliff(subsurf_sum, atm_up));
-    out.converged           = out.max_relative_change <= tolerance;
+    for (Size m = 0; m < Nfourier; ++m) {
+      for (Size i = 0; i < N; ++i) {
+        new_atm_up[m, i]       = std::lerp(atm_up[m, i], new_atm_up[m, i], relaxation);
+        new_subsurf_down[m, i] = std::lerp(subsurf_down[m, i], new_subsurf_down[m, i], relaxation);
+      }
+    }
+
+    out.max_relative_change =
+        std::max(copy_maxreliff(new_subsurf_down, subsurf_down), copy_maxreliff(new_atm_up, atm_up));
+    out.converged = out.max_relative_change <= tolerance;
 
     if (not out.converged) {
-      if (out.iterations == 0) {
-        // set_beam_source maintains the original and transport-scaled beam intensities.
-        atmosphere.update_all(atmosphere.beam_source());
-        subsurface.update_all(subsurface.beam_source());
-      } else {
-        atmosphere.solve_for_coefs();
-        subsurface.solve_for_coefs();
-        atmosphere.rad_field();
-        subsurface.rad_field();
-      }
+      atmosphere.update_boundaries();
+      subsurface.update_boundaries();
     }
   }
 

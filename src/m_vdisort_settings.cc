@@ -485,6 +485,14 @@ void set_surface(VDisortSettings& vdisort_settings, const Index iv, const vdisor
   vdisort_settings.surface_beam_mu[iv]   = surface.beam_mu();
   vdisort_settings.surface_specular[iv]  = surface.specular();
 }
+
+//! Copy the surface of the frequency from to the frequency iv
+void copy_surface(VDisortSettings& vdisort_settings, const Index iv, const Index from) {
+  vdisort_settings.surface_brdf[iv]      = vdisort_settings.surface_brdf[from];
+  vdisort_settings.surface_beam_brdf[iv] = vdisort_settings.surface_beam_brdf[from];
+  vdisort_settings.surface_beam_mu[iv]   = vdisort_settings.surface_beam_mu[from];
+  vdisort_settings.surface_specular[iv]  = vdisort_settings.surface_specular[from];
+}
 }  // namespace
 
 void vdisort_settingsNoSurfaceScattering(VDisortSettings& vdisort_settings) {
@@ -506,23 +514,24 @@ void vdisort_settingsSurfaceScatteringModel(VDisortSettings&                   v
   const Index  nv = vdisort_settings.frequency_count();
 
   const surface_scattering::HorizontalSurface surface(
-      surf_models, surf_field, surf_spectral_field, ray_point.latitude(), ray_point.longitude(), mu);
+      surf_models, surf_field, surf_spectral_field, ray_point.latitude(), ray_point.longitude(), ray_point.nreal, mu);
 
   const Index NBRDF = surface.diffuse() ? vdisort_settings.fourier_mode_dimension : 0;
   resize_surface(vdisort_settings, NBRDF, surface.specular());
 
+  Vector mu0(nv);
+  for (Index iv = 0; iv < nv; iv++) mu0[iv] = beam_cosine(vdisort_settings, iv);
+  const std::vector<Size> alike = surface.first_alike(mu0);
+
   String error;
-#pragma omp parallel for if (arts_omp_parallel(static_cast<Size>(nv)))
-  for (Index iv = 0; iv < nv; iv++) {
+#pragma omp parallel for schedule(dynamic) if (arts_omp_parallel(static_cast<Size>(nv)))
+  for (Size iv = 0; iv < alike.size(); iv++) {
+    if (alike[iv] != iv) continue;
     try {
       set_surface(vdisort_settings,
                   iv,
-                  vdisort::fourier_reflection(surface,
-                                              vdisort_settings.freq_grid[iv],
-                                              NBRDF,
-                                              mu,
-                                              beam_cosine(vdisort_settings, iv),
-                                              azimuth_quadrature_points));
+                  vdisort::fourier_reflection(
+                      surface, vdisort_settings.freq_grid[iv], NBRDF, mu, mu0[iv], azimuth_quadrature_points));
     } catch (const std::exception& e) {
 #pragma omp critical
       if (error.empty()) error = e.what();
@@ -530,6 +539,9 @@ void vdisort_settingsSurfaceScatteringModel(VDisortSettings&                   v
   }
 
   if (error.size()) arts::user_error("{}", error);
+
+  for (Size iv = 0; iv < alike.size(); iv++)
+    if (alike[iv] != iv) copy_surface(vdisort_settings, iv, alike[iv]);
 }
 ARTS_METHOD_ERROR_CATCH
 

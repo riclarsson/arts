@@ -95,11 +95,17 @@ std::array<Muelmat, 3> CoxMunkBRDF::derivatives(const Numeric mu_out,
           by_index({0.0, 1.0})};
 }
 
+SurfaceDependence CoxMunkSurfaceScatterer::dependence(const SurfaceSpectralField& surf_spectral_field) const {
+  return {.frequency = in_spectral_field({wind_speed, refractive_index, refractive_index_imag}, surf_spectral_field),
+          .azimuth   = true};
+}
+
 SurfaceScatteringModelProperties CoxMunkSurfaceScatterer::get_surface_scattering_model_properties(
-    const SurfacePoint&                  surf_point,
-    const SurfaceSpectralField&          surf_spectral_field,
-    const Numeric                        lat,
-    const Numeric                        lon,
+    const SurfacePoint&         surf_point,
+    const SurfaceSpectralField& surf_spectral_field,
+    const Numeric               lat,
+    const Numeric               lon,
+    const Numeric /*n_above*/,
     const AscendingGrid&                 f_grid,
     const Vector&                        za_inc_grid,
     const Vector&                        aa_inc_grid,

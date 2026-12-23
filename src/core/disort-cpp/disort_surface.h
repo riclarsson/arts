@@ -22,7 +22,7 @@ namespace disort {
  *  @param number_of_modes The number of Fourier modes of the diffuse part.  A surface without one has no modes.
  *  @param mu_in           The cosines of the solver's downward streams, as positive numbers
  *  @param mu0             The cosine of the direct beam, or NaN without a beam.  A specular part refuses a beam.
- *  @param azimuth_quadrature_points The number of azimuths of the quadrature
+ *  @param azimuth_quadrature_points The number of azimuths of the quadrature, if the reflection depends on azimuth
  */
 [[nodiscard]] surface_reflection fourier_reflection(const surface_scattering::HorizontalSurface& surface,
                                                     Numeric                                      freq,

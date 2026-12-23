@@ -46,11 +46,15 @@ struct HapkeSurfaceScatterer {
   String opposition_width;
   String single_scat_albedo;
 
+  /// What the reflection changes with, besides the angles to the normal
+  [[nodiscard]] SurfaceDependence dependence(const SurfaceSpectralField& surf_spectral_field) const;
+
   [[nodiscard]] SurfaceScatteringModelProperties get_surface_scattering_model_properties(
       const SurfacePoint&                  surf_point,
       const SurfaceSpectralField&          surf_spectral_field,
       Numeric                              lat,
       Numeric                              lon,
+      Numeric                              n_above,
       const AscendingGrid&                 f_grid,
       const Vector&                        za_inc_grid,
       const Vector&                        aa_inc_grid,

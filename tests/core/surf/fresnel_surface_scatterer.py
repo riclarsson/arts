@@ -98,7 +98,7 @@ assert sc.n1 == 1.0, "n1 mismatch"
 assert sc.refractive_index == "water"
 
 sc_def = arts.FresnelSurfaceScatterer("water")
-assert sc_def.n1 == 1.0, "n1 default must be 1.0"
+assert sc_def.n1 is None, "n1 is that of the ray unless the model has one"
 print("Test 1 passed: construction and attribute access")
 
 # ---------------------------------------------------------------------------
@@ -193,7 +193,10 @@ props_t = sc_tir.get_surface_scattering_model_properties(
 brdf_t = np.array(props_t.brdf_matrix_specular)
 emiss_t = np.array(props_t.emissivity_vector_specular)
 # TIR => Rv = Rh = 1 => BRDF = identity muelmat (all-ones on the diagonal),
-# emissivity = 0.
+# emissivity = 0.  The same for a ray in the medium n1, without n1 in the model.
+props_ray = arts.FresnelSurfaceScatterer("vacuum").get_surface_scattering_model_properties(
+    surf_pt, spectral, 0.0, 0.0, arts.Vector([2e11]), za60, aa_inc, za60, aa_scat, n_above=2.0)
+assert np.allclose(np.array(props_ray.brdf_matrix_specular), brdf_t, atol=1e-14)
 assert abs(float(brdf_t[0, 0, 0, 0, 0, 0, 0]) - 1.0) < 1e-12, (
     "TIR BRDF[0,0] must be 1")
 assert abs(float(brdf_t[0, 0, 0, 0, 0, 1, 0])) < 1e-12, (
@@ -219,6 +222,16 @@ try:
                        np.array(props_r.brdf_matrix_specular), atol=1e-12), (
         "XML round-trip: BRDF mismatch")
     print("Test 6 passed: XML round-trip")
+finally:
+    os.unlink(fname)
+
+with tempfile.NamedTemporaryFile(suffix=".xml", delete=False) as f:
+    fname = f.name
+try:
+    sc_def.savexml(fname)
+    sc_reload = arts.FresnelSurfaceScatterer("other", 3.0)
+    sc_reload.readxml(fname)
+    assert sc_reload.n1 is None, "No n1 is kept as none"
 finally:
     os.unlink(fname)
 

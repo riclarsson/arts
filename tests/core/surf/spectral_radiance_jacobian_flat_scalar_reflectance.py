@@ -41,8 +41,10 @@ ws.atm_fieldIGRF(time="2000-03-11 14:39:37")
 # %% Checks and settings
 
 ws.spectral_rad_transform_op = "Tb"
-ws.spectral_rad_surf_agendaSet(option="SurfaceReflectance")
-ws.spectral_surf_refl_agendaSet(option="FlatScalar")
+ws.surf_models = pyarts.arts.MapOfSurfaceScatteringModel()
+ws.surf_models.add("ground", pyarts.arts.FlatScalarSurfaceScatterer("flat scalar reflectance"))
+ws.surf_field["ground"] = 1.0
+ws.spectral_rad_surf_agendaSet(option="SurfaceScatteringModelSpecularOnly")
 ws.ray_path_obs_agendaSetGeometric()
 
 # %% Artificial Surface

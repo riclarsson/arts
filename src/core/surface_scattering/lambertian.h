@@ -19,7 +19,7 @@ namespace surface_scattering {
  *   BRDF(I->I) = r(f, lat, lon)
  *   emissivity(I) = 1 - r(f, lat, lon)
  *
- * Values are clamped to [0, 1] after interpolation.
+ * Throws if a value is not in [0, 1].
  *
  * Units convention: the BRDF is stored as the *dimensionless scattering
  * kernel* r(f), not as a physical BRDF in [1/sr] (the physical Lambertian
@@ -36,7 +36,7 @@ namespace surface_scattering {
  */
 struct LambertianSurfaceScatterer {
   /// Name of the reflectivity in surf_spectral_field or surf_field.
-  /// Values are expected in [0, 1]; out-of-range values are clamped.
+  /// Values must be in [0, 1].
   String reflectivity{};
 
   LambertianSurfaceScatterer() = default;
@@ -47,11 +47,15 @@ struct LambertianSurfaceScatterer {
   LambertianSurfaceScatterer& operator=(const LambertianSurfaceScatterer&)     = default;
   LambertianSurfaceScatterer& operator=(LambertianSurfaceScatterer&&) noexcept = default;
 
+  /// What the reflection changes with, besides the angles to the normal
+  [[nodiscard]] SurfaceDependence dependence(const SurfaceSpectralField& surf_spectral_field) const;
+
   [[nodiscard]] SurfaceScatteringModelProperties get_surface_scattering_model_properties(
       const SurfacePoint&                  surf_point,
       const SurfaceSpectralField&          surf_spectral_field,
       Numeric                              lat,
       Numeric                              lon,
+      Numeric                              n_above,
       const AscendingGrid&                 f_grid,
       const Vector&                        za_inc_grid,
       const Vector&                        aa_inc_grid,

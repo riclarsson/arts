@@ -112,12 +112,36 @@ Matrix MapOfSurfaceScatteringModel::weighting_derivatives(
   return out;
 }
 
+Vector MapOfSurfaceScatteringModel::weighting(const SurfacePoint& surf_point) const {
+  switch (weighting_option) {
+    case Weighting::Maximum: return maximum_weighting(surf_point);
+    case Weighting::Average: return average_weighting(surf_point);
+  }
+  arts::user_error("Invalid weighting option");
+}
+
+surface_scattering::SurfaceDependence MapOfSurfaceScatteringModel::dependence(
+    const SurfacePoint& surf_point, const SurfaceSpectralField& surf_spectral_field) const {
+  surface_scattering::SurfaceDependence out;
+  if (models.empty()) return out;
+
+  const Vector weights = weighting(surf_point);
+  for (Index i = 0; const auto& model : models | stdv::values) {
+    if (weights[i++] == 0.0) continue;
+    const auto x  = std::visit([&](const auto& m) { return m.dependence(surf_spectral_field); }, model);
+    out.frequency = out.frequency or x.frequency;
+    out.azimuth   = out.azimuth or x.azimuth;
+  }
+  return out;
+}
+
 surface_scattering::SurfaceScatteringModelProperties
 MapOfSurfaceScatteringModel::get_surface_scattering_model_properties(
     const SurfacePoint&                                      surf_point,
     const SurfaceSpectralField&                              surf_spectral_field,
     Numeric                                                  lat,
     Numeric                                                  lon,
+    Numeric                                                  n_above,
     const AscendingGrid&                                     f_grid,
     const Vector&                                            za_inc_grid,
     const Vector&                                            aa_inc_grid,
@@ -136,6 +160,7 @@ MapOfSurfaceScatteringModel::get_surface_scattering_model_properties(
                                                         surf_spectral_field,
                                                         lat,
                                                         lon,
+                                                        n_above,
                                                         f_grid,
                                                         za_inc_grid,
                                                         aa_inc_grid,
@@ -150,6 +175,7 @@ MapOfSurfaceScatteringModel::get_surface_scattering_model_properties(
                                                          surf_spectral_field,
                                                          lat,
                                                          lon,
+                                                         n_above,
                                                          f_grid,
                                                          za_inc_grid,
                                                          aa_inc_grid,
@@ -158,16 +184,7 @@ MapOfSurfaceScatteringModel::get_surface_scattering_model_properties(
                                                          derivatives);
   };
 
-  // Now we need the weighting according to weighting_option
-  Vector weights;
-
-  if (weighting_option == Weighting::Maximum) {
-    weights = maximum_weighting(surf_point);
-  } else if (weighting_option == Weighting::Average) {
-    weights = average_weighting(surf_point);
-  } else {
-    throw std::runtime_error("Invalid weighting option");
-  }
+  const Vector weights = weighting(surf_point);
 
   //Now we have to sum if we have more than one model, but we have to weight the models according to the weights
   //A model without weight may not be defined here, such as one of land over the ocean, and is left out

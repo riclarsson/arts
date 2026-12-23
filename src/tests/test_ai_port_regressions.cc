@@ -1,3 +1,4 @@
+#include <surface_scattering/empirical.h>
 #include <workspace.h>
 
 #include <cmath>
@@ -127,19 +128,15 @@ void source_correction() {
 }
 
 void surface_polarization() {
-  SurfaceField surface;
-  surface.ellipsoid                         = Vector2{6371e3, 6371e3};
+  constexpr Numeric angle = 53.0;
+  SurfacePoint      surface;
   surface[SurfaceKey::t]                    = 280.0;
   surface[SurfacePropertyTag{"wind speed"}] = 5.0;
   surface[SurfacePropertyTag{"salinity"}]   = 0.035;
-  PropagationPathPoint point;
-  const auto           atlas = atlas_with_skipped_rows();
-  const auto [lat, lon]      = atlas.get_coordinates(1);
-  point.pos                  = Vector3{0.0, lat, lon};
-  point.los                  = Vector2{127.0, 0.0};
-  MuelmatVector reflection;
-  MuelmatMatrix jac;
-  const auto    physical = [](const Muelmat& r) {
+
+  const auto atlas      = atlas_with_skipped_rows();
+  const auto [lat, lon] = atlas.get_coordinates(1);
+  const auto physical   = [](const Muelmat& r) {
     const Numeric rv = r[0, 0] + r[0, 1];
     const Numeric rh = r[0, 0] - r[0, 1];
     // Without the phase between the amplitudes, that of a loss-free Fresnel surface below the Brewster angle
@@ -149,8 +146,7 @@ void surface_polarization() {
     check(reflected.I() + 1e-14 >= std::hypot(reflected.Q(), reflected.U(), reflected.V()),
           "Surface must preserve physical Stokes vectors");
   };
-  spectral_surf_reflTelsem(reflection, jac, AscendingGrid{19.35e9}, surface, point, JacobianTargets{}, atlas, -1.0);
-  physical(reflection[0]);
+  physical(surface_scattering::telsem_reflectance(atlas, lat, lon, 19.35e9, angle, -1.0));
   TessemNN net;
   net.nb_inputs     = 5;
   net.nb_cache      = 1;
@@ -166,8 +162,8 @@ void surface_polarization() {
   TessemNN vertical = net;
   vertical.y_min    = Vector{0.8};
   vertical.y_max    = Vector{0.8};
-  spectral_surf_reflTessem(reflection, jac, AscendingGrid{94e9}, surface, point, JacobianTargets{}, net, vertical);
-  physical(reflection[0]);
+  physical(
+      surface_scattering::tessem_reflectance(net, vertical, AscendingGrid{94e9}, angle, surface, {}).values.front());
 }
 
 void radar_gates() {

@@ -34,8 +34,10 @@ ws.atm_fieldInit(toa=200e3)
 ws.atm_field["t"] = 0.0
 ws.atm_field["p"] = 0.0
 
-ws.spectral_rad_surf_agendaSet(option="SurfaceReflectance")
-ws.spectral_surf_refl_agendaSet(option="FlatRealFresnel")
+ws.surf_models = pyarts.arts.MapOfSurfaceScatteringModel()
+ws.surf_models.add("ground", pyarts.arts.FresnelSurfaceScatterer("scalar refractive index"))
+ws.surf_field["ground"] = 1.0
+ws.spectral_rad_surf_agendaSet(option="SurfaceScatteringModelSpecularOnly")
 ws.spectral_rad_transform_op = "RJBT"
 
 R = ws.surf_field.ellipsoid[0]

@@ -65,7 +65,7 @@ fixed signature:
    get_surface_scattering_model_properties(
        const SurfacePoint& surf_point,
        const SurfaceSpectralField& surf_spectral_field,
-       Numeric lat, Numeric lon,
+       Numeric lat, Numeric lon, Numeric n_above,
        const AscendingGrid& f_grid,
        const Vector& za_inc_grid, const Vector& aa_inc_grid,
        const Vector& za_scat_grid, const Vector& aa_scat_grid,
@@ -103,11 +103,22 @@ derivative is by the value of the property at the point; the methods in
 ``m_surface.cc`` distribute it to the state vector.  ``SurfaceParameter::d`` is the
 perturbation of the target, for models without an analytical derivative.
 
+``n_above`` is the refractive index of the medium that the radiation propagates
+in at the surface.  The callers give that of the ray path.
+
 ``surf_point.normal`` is the normal of the possibly tilted ground.  The angle of
 incidence and the polarization follow from it, never from the zenith angle
 alone.  ``SpecularReflection`` has both for the ray that a mirror reflects into
 a direction, and ``mirror_los`` is where that ray comes from.  The specular BRDF
 is that of this pair of directions, for all incoming directions of the grid.
+
+A second member, ``dependence``, tells whether the reflection changes with
+frequency and with the azimuth between the rays.  The solvers compute the
+reflection at all frequencies and at many azimuths, and leave out what would only
+repeat the same numbers.  A model that says it does not depend on something that
+it does depend on gives wrong results there, so say it depends if in doubt.
+``in_spectral_field`` tells whether a property that the model reads depends on
+frequency.
 
 The map dispatches structurally, not by name
 ********************************************
@@ -119,7 +130,7 @@ wrapped in a ``static_assert``:
 
    static_assert(requires {
                    model.get_surface_scattering_model_properties(
-                       surf_point, surf_spectral_field, lat, lon, f_grid,
+                       surf_point, surf_spectral_field, lat, lon, n_above, f_grid,
                        za_inc_grid, aa_inc_grid, za_scat_grid, aa_scat_grid,
                        derivatives);
                  },
@@ -136,7 +147,7 @@ The map adds the derivatives by the masks, so a model does not have to know them
 Adding a new scattering model
 *****************************
 
-1. Write the struct under ``src/core/surface_scattering/`` with the member
+1. Write the struct under ``src/core/surface_scattering/`` with the members
    above, returning the tensor pair of your family at the requested shapes.
    Hold the names of the surface properties that it reads as ``String`` members
    and evaluate them as ``ModelParameter``.  A specular model only has to give
@@ -144,9 +155,8 @@ Adding a new scattering model
    function of the incidence angle.  ``specular_properties`` turns them to the
    polarization of the rays and makes the emissivity complementary.  A diffuse
    model likewise only has to give its BRDF per steradian and the derivatives of
-   that, and ``diffuse_properties`` does the rest.  If a
-   ``spectral_surf_refl`` method offers the same reflectance, both call one
-   function.  Add the source to ``CMakeLists.txt``.
+   that, and ``diffuse_properties`` does the rest.  Add the source to
+   ``CMakeLists.txt``.
 2. Append the type to the ``SurfaceScatteringModel`` ``std::variant`` in
    ``surface_scattering_model.h`` and add a global ``using`` alias (mirroring
    the existing ones).
@@ -181,7 +191,7 @@ implemented in ``src/m_surface.cc``:
      - ``exclude_suns`` (0)
    * - ``spectral_radSurfaceScatteringSpecular``
      - single mirror direction (no quadrature)
-     - ``exclude_suns`` (0)
+     - ``exclude_suns`` (0), ``specular_only`` (0)
    * - ``spectral_radSurfaceScatteringDiffuseDirect``
      - one delta beam per sun
      - ``angle_cut`` (0.0), ``refinement`` (1), ``include_emission`` (1)
@@ -202,10 +212,13 @@ The predefined agenda options are assembled in
 - ``SurfaceScatteringModel``: Init, then Diffuse and Specular with
   ``SetWsv("exclude_suns", Index{1})``, then DiffuseDirect and SpecularDirect
   with ``SetWsv("include_emission", Index{0})``.
-- ``SurfaceScatteringModelDiffuseOnly``: Init + Diffuse + Specular at gin
+- ``SurfaceScatteringModelNoDirect``: Init + Diffuse + Specular at gin
   defaults.
 - ``SurfaceScatteringModelDirectOnly``: Init + DiffuseDirect + SpecularDirect
   at gin defaults.
+- ``SurfaceScatteringModelSpecularOnly``: Init, then Specular with
+  ``specular_only`` set, so that a diffuse part is an error and not lost, and with
+  an empty list of suns, as it excludes none.
 
 ``AgendaCreator::add(name, SetWsv(...))`` encodes a gin preset as a
 ``@``-prefixed named-input entry in the finalized agenda (``named_input_prefix
@@ -232,6 +245,10 @@ which have no surfaces of their own.  The workspace methods
 ``SurfaceReflection.from_surf_models`` gives it to Python.  A new model therefore
 works in both solvers without further code.
 
+The reflection by a surface that does not depend on frequency differs between
+frequencies only by the direct beam.  ``HorizontalSurface::first_alike`` finds the
+frequencies that need a calculation of their own, and the methods copy the rest.
+
 Tests
 *****
 
@@ -246,8 +263,8 @@ Run with ``ctest --test-dir build -R 'tests.core.surf'``.  The layout under
   no workspace, no agendas.
 - **Per-method tests** with closed-form radiance checks:
   ``spectral_rad_surface_scattering_{diffuse,specular,diffuse_direct,specular_direct}.py``.
-- **Specular models against** ``spectral_radSurfaceReflectance``:
-  ``specular_models_two_routes.py``.
+- **The empirical models against their networks and atlas**, and mixed by masks:
+  ``empirical_emissivity.py`` and ``empirical_surface_models.py``.
 - **Specular models against the reflection of electric fields** on slopes:
   ``specular_reflection_of_fields.py``.
 - **The BRDF models against DISORT 4**, and their Fourier modes in the solvers:

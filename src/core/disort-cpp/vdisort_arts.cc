@@ -428,7 +428,7 @@ main_data main_data_from_path(const ArrayOfPropagationPathPoint& ray_path,
   const auto&           ground  = ray_path.back();
   surface_reflection    surface = fourier_reflection(
       surface_scattering::HorizontalSurface(
-          surf_models, surf_field, surf_spectral_field, ground.latitude(), ground.longitude(), streams),
+          surf_models, surf_field, surf_spectral_field, ground.latitude(), ground.longitude(), ground.nreal, streams),
       frequency,
       NF,
       streams,

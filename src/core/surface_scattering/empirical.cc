@@ -70,11 +70,16 @@ Muelmat telsem_reflectance(const TelsemAtlas& atlas,
   return complement(ev, eh);
 }
 
+SurfaceDependence TessemSurfaceScatterer::dependence(const SurfaceSpectralField& /*surf_spectral_field*/) const {
+  return {.frequency = true, .azimuth = false};
+}
+
 SurfaceScatteringModelProperties TessemSurfaceScatterer::get_surface_scattering_model_properties(
     const SurfacePoint& surf_point,
     const SurfaceSpectralField& /*surf_spectral_field*/,
     Numeric /*lat*/,
     Numeric /*lon*/,
+    Numeric /*n_above*/,
     const AscendingGrid&                 f_grid,
     const Vector&                        za_inc_grid,
     const Vector&                        aa_inc_grid,
@@ -90,11 +95,16 @@ SurfaceScatteringModelProperties TessemSurfaceScatterer::get_surface_scattering_
       aa_scat_grid);
 }
 
+SurfaceDependence TelsemSurfaceScatterer::dependence(const SurfaceSpectralField& /*surf_spectral_field*/) const {
+  return {.frequency = true, .azimuth = false};
+}
+
 SurfaceScatteringModelProperties TelsemSurfaceScatterer::get_surface_scattering_model_properties(
     const SurfacePoint& surf_point,
     const SurfaceSpectralField& /*surf_spectral_field*/,
-    Numeric              lat,
-    Numeric              lon,
+    Numeric lat,
+    Numeric lon,
+    Numeric /*n_above*/,
     const AscendingGrid& f_grid,
     const Vector&        za_inc_grid,
     const Vector&        aa_inc_grid,

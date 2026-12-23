@@ -4,6 +4,8 @@
 #include <surf.h>
 #include <surf_spectral_field.h>
 
+#include <vector>
+
 #include "surface_scattering_model.h"
 
 namespace surface_scattering {
@@ -32,20 +34,23 @@ class HorizontalSurface {
   const MapOfSurfaceScatteringModel& models;
   const SurfaceSpectralField&        surf_spectral_field;
   SurfacePoint                       surf_point;
-  Numeric                            lat, lon;
+  Numeric                            lat, lon, n_above;
   Vector                             za_out;
   bool                               has_diffuse, has_specular;
+  SurfaceDependence                  depends;
 
  public:
   /** Throws if no model has a weight at the position, for then there is no surface
    *
-   *  @param mu_out Cosines of the reflected directions
+   *  @param n_above The refractive index of the atmosphere at the surface
+   *  @param mu_out  Cosines of the reflected directions
    */
   HorizontalSurface(const MapOfSurfaceScatteringModel& models,
                     const SurfaceField&                surf_field,
                     const SurfaceSpectralField&        surf_spectral_field,
                     Numeric                            lat,
                     Numeric                            lon,
+                    Numeric                            n_above,
                     const ConstVectorView&             mu_out);
 
   //! The number of reflected directions
@@ -56,6 +61,18 @@ class HorizontalSurface {
 
   //! Whether there is a specular part
   [[nodiscard]] bool specular() const { return has_specular; }
+
+  //! What the reflection changes with, besides the zenith angles
+  [[nodiscard]] const SurfaceDependence& dependence() const { return depends; }
+
+  /** The first index with the same reflection as each index of a frequency grid
+   *
+   *  A surface that does not depend on frequency reflects the same wherever
+   *  the direct beam is the same, and is then only needed at the first of them.
+   *
+   *  @param mu0 The cosine of the direct beam at each frequency, NaN without a beam
+   */
+  [[nodiscard]] std::vector<Size> first_alike(const ConstVectorView& mu0) const;
 
   /** The reflection at a frequency
    *

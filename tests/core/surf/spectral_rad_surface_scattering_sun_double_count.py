@@ -24,7 +24,7 @@ Verifies:
 5. Diffuse de-duplication in the full chain: with r = 1 the full option equals
    the DirectOnly option exactly
 6. No regression when nothing is hit: sun at 45 deg, exclude_suns = 0 and 1 give
-   identical results, and full == DiffuseOnly + DirectOnly - emission holds
+   identical results, and full == NoDirect + DirectOnly - emission holds
 7. Jacobian sanity: with a surface target and eps = 0 models the jacobian keeps
    its shape and is exactly zero
 
@@ -314,8 +314,8 @@ def test_no_gate_effect_when_sun_not_hit():
     Neither the up-looking quadrature direction nor the zenith mirror direction
     contains the sun, so exclude_suns = 0 and 1 agree.  The full option runs the
     Direct methods with include_emission = 0, so it carries the sub-surface
-    emission once while DiffuseOnly and DirectOnly each carry it once -- the
-    additivity identity full == DiffuseOnly + DirectOnly - emission holds for
+    emission once while NoDirect and DirectOnly each carry it once -- the
+    additivity identity full == NoDirect + DirectOnly - emission holds for
     both model types.
     """
     freq_grid = [10e9, 100e9, 183e9]
@@ -332,7 +332,7 @@ def test_no_gate_effect_when_sun_not_hit():
         )
 
         rad_full, jac_full = run_option(freq_grid, "SurfaceScatteringModel", models, r, tag_key, suns=suns)
-        rad_diffuse, jac_diffuse = run_option(freq_grid, "SurfaceScatteringModelDiffuseOnly", models, r, tag_key, suns=suns)
+        rad_diffuse, jac_diffuse = run_option(freq_grid, "SurfaceScatteringModelNoDirect", models, r, tag_key, suns=suns)
         rad_direct, jac_direct = run_option(freq_grid, "SurfaceScatteringModelDirectOnly", models, r, tag_key, suns=suns)
         # DirectOnly without suns is pure sub-surface emission -- the exact term
         # the full option removes from the Direct methods via include_emission = 0
@@ -340,7 +340,7 @@ def test_no_gate_effect_when_sun_not_hit():
 
         expected = rad_diffuse + rad_direct - rad_emis
         assert np.allclose(rad_full, expected, rtol=1e-10, atol=0.0), (
-            f"{tag_key}: full != DiffuseOnly + DirectOnly - emission with the sun off-axis:\n  full     = {rad_full[:, 0]}\n  expected = {expected[:, 0]}"
+            f"{tag_key}: full != NoDirect + DirectOnly - emission with the sun off-axis:\n  full     = {rad_full[:, 0]}\n  expected = {expected[:, 0]}"
         )
 
     print("Test 6 passed: gate inert and emission-corrected additivity intact when no direction hits the sun")

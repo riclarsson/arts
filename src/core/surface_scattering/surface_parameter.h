@@ -4,7 +4,6 @@
 #include <surf.h>
 #include <surf_spectral_field.h>
 
-#include <utility>
 #include <variant>
 #include <vector>
 
@@ -58,11 +57,22 @@ struct ModelParameter {
                                                            Numeric                     lat,
                                                            Numeric                     lon);
 
-/** Limits reflectivities to [0, 1]
+/// What the reflection by a surface changes with, besides the angles to its normal
+struct SurfaceDependence {
+  bool frequency{};
+
+  /// The azimuth between the rays
+  bool azimuth{};
+};
+
+/// Whether a parameter of any of these names is in the spectral surface field, and thus depends on frequency
+[[nodiscard]] bool in_spectral_field(const std::vector<String>& names, const SurfaceSpectralField& surf_spectral_field);
+
+/** The values of a parameter that is a reflectivity
  *
- *  @param r  Reflectivities
- *  @return   {the limited reflectivities, their derivatives by r: 1 within the limits and 0 outside}
+ *  Throws if one is not in [0, 1], except for what the interpolation of the
+ *  surface fields may add by rounding, which is removed.
  */
-[[nodiscard]] std::pair<Vector, Vector> limited_reflectivity(const Vector& r);
+[[nodiscard]] Vector reflectivities(const ModelParameter& parameter);
 
 }  // namespace surface_scattering

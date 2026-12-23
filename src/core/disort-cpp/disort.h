@@ -509,8 +509,11 @@ class main_data {
   /** Compute all flux quantities at a given tau from one zeroth-mode evaluation. */
   [[nodiscard]] flux_values flux(flux_data&, Numeric tau) const;
 
-  /** Return the cached Fourier radiances at the bottom of one layer. */
-  [[nodiscard]] ConstMatrixView layer_um(Size l) const;
+  /** Evaluate the Fourier modes of the radiance of all streams, [NFourier, NQuad], at one optical depth.
+    *
+    * The upward streams are first.  The modes are those of the azimuth relative to beam_azimuth().
+    */
+  void fourier_modes(MatrixView um, Numeric tau) const;
   /** Evaluate radiances at every layer bottom for all quadrature streams and azimuths. */
   void gridded_u(Tensor3View, const Vector& phi) const;
   /** Evaluate every flux quantity at every layer bottom. */
@@ -731,6 +734,14 @@ class main_data {
     */
   void update_all(const Numeric I0 = -1);
 
+  /** Solves again after a change of only upward_boundary() or downward_boundary()
+    *
+    * The layers are not diagonalized again, so this is much faster than update_all.
+    *
+    * Not safe for parallel use.
+    */
+  void update_boundaries();
+
   //! The angles of quadrature - NQuad
   [[nodiscard]] auto&& mu() const { return mu_arr; }
 
@@ -829,13 +840,17 @@ class main_data {
 
 /** Iteratively exchange interface boundary conditions between two DISORT models
   *
-  * The atmosphere lower boundary is updated from the subsurface top interface
-  * field, and the subsurface upper boundary is updated from the atmosphere
-  * bottom interface field. The exchanged quantities are the Fourier-mode
-  * boundary arrays expected by main_data::positive_boundary and
-  * main_data::negative_boundary.  The atmosphere's surface reflection R is
-  * the interface's: both directions cross it with 1 - R, the atmosphere's
-  * radiance here and the subsurface's in the atmosphere's solver.
+  * The reflection R of the interface is that of the atmosphere's surface, for
+  * radiance from either side, and 1 - R is transmitted.  In each Fourier mode:
+  *
+  * - What enters the subsurface at its top is 1 - R of the atmosphere's
+  *   downward radiance and R of the subsurface's upward radiance.
+  * - What enters the atmosphere at its bottom is 1 - R of the subsurface's
+  *   upward radiance, given as main_data::upward_boundary since the
+  *   atmosphere's solver applies 1 - R to it, and R of its own downward radiance.
+  *
+  * The direct beam is not exchanged: the beam of the subsurface is an input.  If only
+  * one of the models has a beam, the other takes the azimuth of it.
   *
   * Both models must use the same quadrature and Fourier dimensions.
   *
@@ -843,7 +858,7 @@ class main_data {
   * @param subsurface Subsurface DISORT model. Its negative boundary is updated.
   * @param tolerance Relative convergence tolerance for exchanged boundaries.
   * @param max_iterations Maximum number of fixed-point iterations.
-  * @param relaxation Under-relaxation factor in (0, 1].
+  * @param relaxation The weight of the new boundary, in (0, 1]; the rest is that of the previous one.
   */
 [[nodiscard]] coupling_result couple(main_data& atmosphere,
                                      main_data& subsurface,

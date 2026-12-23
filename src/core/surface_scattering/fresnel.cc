@@ -49,15 +49,24 @@ ComplexVector surface_scattering::complex_refractive_index(const std::span<const
 
 using namespace surface_scattering;
 
-void FresnelSurfaceScatterer::check_n1() const {
-  if (not(n1 > 0.0)) arts::user_error("FresnelSurfaceScatterer n1 must be positive, but is {}.", n1);
+Numeric FresnelSurfaceScatterer::incident_index(const Numeric n_above) const {
+  const Numeric n = n1.value_or(n_above);
+  if (not(n > 0.0)) arts::user_error("The refractive index above a Fresnel surface must be positive, but is {}.", n);
+  return n;
 }
 
-FresnelSurfaceScatterer::FresnelSurfaceScatterer(String refractive_index_, Numeric n1_, String refractive_index_imag_)
+FresnelSurfaceScatterer::FresnelSurfaceScatterer(String                 refractive_index_,
+                                                 std::optional<Numeric> n1_,
+                                                 String                 refractive_index_imag_)
     : refractive_index(std::move(refractive_index_)),
       n1{n1_},
       refractive_index_imag(std::move(refractive_index_imag_)) {
-  check_n1();
+  std::ignore = incident_index(1.0);
+}
+
+SurfaceDependence FresnelSurfaceScatterer::dependence(const SurfaceSpectralField& surf_spectral_field) const {
+  return {.frequency = in_spectral_field({refractive_index, refractive_index_imag}, surf_spectral_field),
+          .azimuth   = false};
 }
 
 SurfaceScatteringModelProperties FresnelSurfaceScatterer::get_surface_scattering_model_properties(
@@ -65,13 +74,14 @@ SurfaceScatteringModelProperties FresnelSurfaceScatterer::get_surface_scattering
     const SurfaceSpectralField&          surf_spectral_field,
     Numeric                              lat,
     Numeric                              lon,
+    Numeric                              n_above,
     const AscendingGrid&                 f_grid,
     const Vector&                        za_inc_grid,
     const Vector&                        aa_inc_grid,
     const Vector&                        za_scat_grid,
     const Vector&                        aa_scat_grid,
     const std::vector<SurfaceParameter>& derivatives) const {
-  check_n1();
+  const Numeric n_in = incident_index(n_above);
 
   std::vector<String> names{refractive_index};
   if (not refractive_index_imag.empty()) names.push_back(refractive_index_imag);
@@ -80,7 +90,7 @@ SurfaceScatteringModelProperties FresnelSurfaceScatterer::get_surface_scattering
 
   const auto reflectance = [&](const Numeric angle) {
     SpecularReflectance R{.values = MuelmatVector(f_grid.size()), .derivatives = {}};
-    for (Size iv = 0; iv < f_grid.size(); iv++) R.values[iv] = fresnel_reflectance(n1, n2[iv], angle);
+    for (Size iv = 0; iv < f_grid.size(); iv++) R.values[iv] = fresnel_reflectance(n_in, n2[iv], angle);
 
     R.derivatives.resize(derivatives.size());
     for (Size k = 0; k < derivatives.size(); k++) {
@@ -90,7 +100,7 @@ SurfaceScatteringModelProperties FresnelSurfaceScatterer::get_surface_scattering
       if (dn2 == 0.0) continue;
       R.derivatives[k].resize(f_grid.size());
       for (Size iv = 0; iv < f_grid.size(); iv++) {
-        R.derivatives[k][iv] = fresnel_reflectance_derivative(n1, n2[iv], angle, dn2);
+        R.derivatives[k][iv] = fresnel_reflectance_derivative(n_in, n2[iv], angle, dn2);
       }
     }
     return R;
@@ -99,9 +109,7 @@ SurfaceScatteringModelProperties FresnelSurfaceScatterer::get_surface_scattering
   return specular_properties(reflectance, surf_point, za_inc_grid, aa_inc_grid, za_scat_grid, aa_scat_grid);
 }
 
-std::ostream& operator<<(std::ostream& os, [[maybe_unused]] const FresnelSurfaceScatterer& s) {
-  return os << std::format("FresnelSurfaceScatterer n1={}", s.n1);
-}
+std::ostream& operator<<(std::ostream& os, const FresnelSurfaceScatterer& s) { return os << std::format("{}", s); }
 
 void xml_io_stream<FresnelSurfaceScatterer>::write(std::ostream&                  os,
                                                    const FresnelSurfaceScatterer& x,
@@ -110,7 +118,8 @@ void xml_io_stream<FresnelSurfaceScatterer>::write(std::ostream&                
   XMLTag tag(type_name, "name", name);
   tag.write_to_stream(os);
 
-  xml_write_to_stream(os, x.n1, pbofs, "n1"sv);
+  // NaN if it is that of the ray
+  xml_write_to_stream(os, x.n1.value_or(std::numeric_limits<Numeric>::quiet_NaN()), pbofs, "n1"sv);
   xml_write_to_stream(os, x.refractive_index, pbofs);
   xml_write_to_stream(os, x.refractive_index_imag, pbofs);
 
@@ -122,7 +131,9 @@ void xml_io_stream<FresnelSurfaceScatterer>::read(std::istream& is, FresnelSurfa
   tag.read_from_stream(is);
   tag.check_name(type_name);
 
-  xml_read_from_stream(is, x.n1, pbifs);
+  Numeric n1{};
+  xml_read_from_stream(is, n1, pbifs);
+  x.n1 = std::isnan(n1) ? std::nullopt : std::optional{n1};
   xml_read_from_stream(is, x.refractive_index, pbifs);
   xml_read_from_stream(is, x.refractive_index_imag, pbifs);
 

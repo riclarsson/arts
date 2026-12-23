@@ -52,10 +52,20 @@ std::vector<ModelParameter> model_parameters(const std::vector<String>&  names,
   return out;
 }
 
-std::pair<Vector, Vector> limited_reflectivity(const Vector& r) {
-  std::pair<Vector, Vector> out{r, Vector(r.size())};
-  stdr::transform(r, out.first.begin(), [](Numeric x) { return std::clamp(x, 0.0, 1.0); });
-  stdr::transform(r, out.second.begin(), [](Numeric x) { return x >= 0.0 and x <= 1.0 ? 1.0 : 0.0; });
+bool in_spectral_field(const std::vector<String>& names, const SurfaceSpectralField& surf_spectral_field) {
+  return stdr::any_of(
+      names, [&](const String& name) { return surf_spectral_field.contains(SurfaceSpectralPropertyTag{name}); });
+}
+
+Vector reflectivities(const ModelParameter& parameter) {
+  constexpr Numeric rounding = 1e-9;
+
+  Vector out = parameter.values;
+  for (Numeric& r : out) {
+    if (not(r >= -rounding and r <= 1.0 + rounding))
+      arts::user_error("The reflectivity of a surface must be in [0, 1], but is {}.", r);
+    r = std::clamp(r, 0.0, 1.0);
+  }
   return out;
 }
 

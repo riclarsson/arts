@@ -2,11 +2,11 @@
 
 Verifies:
 1. Construction and attribute access.
-2. Properties: brdf_matrix_specular is, at all angles, the reflectance of
-   spectral_surf_reflFlatScalar and that of a Fresnel surface of the same power
-   reflectance at normal incidence; the emissivity is its complement to I4;
-   diffuse tensors are None.
-3. Clamping: out-of-range stored R values are clamped to [0, 1].
+2. Properties: brdf_matrix_specular is, at all angles, the isotropic mirror
+   diag(R, R, -R, -R), which is also the reflectance of a Fresnel surface of the
+   same power reflectance at normal incidence; the emissivity is its complement
+   to I4; diffuse tensors are None.
+3. Values of R outside [0, 1] are an error.
 4. A homogeneous reflectivity over frequency, latitude and longitude in the
    spectral surface field equals a constant one of the surface field.
 5. XML round-trip.
@@ -69,16 +69,7 @@ assert brdf.shape == (len(f_grid), len(za_inc), len(aa_inc), len(za_scat), len(a
 assert props.brdf_matrix_diffuse is None, "Diffuse BRDF must be None for the flat-scalar model"
 assert props.emissivity_vector_diffuse is None, "Diffuse emissivity must be None for the flat-scalar model"
 
-# The workspace method for the same reflectance
-ws = pyarts.Workspace()
-ws.freq_grid = f_grid
-ws.surf_fieldEarth()
-ws.surf_field["flat scalar reflectance"] = r_uniform
-ws.jac_targets = arts.JacobianTargets()
-ws.ray_point.pos = [0.0, 30.0, 45.0]
-ws.ray_point.los = [30.0, 0.0]
-ws.spectral_surf_reflFlatScalar()
-r_method = np.array(ws.spectral_surf_refl[0])
+mirror = np.diag([1.0, 1.0, -1.0, -1.0]) * r_uniform
 
 # Vertical and horizontal polarization are alike at normal incidence, where a
 # dielectric has R = ((n - 1) / (n + 1))^2
@@ -88,8 +79,8 @@ r_fresnel = np.array(arts.FresnelSurfaceScatterer("refractive index").get_surfac
     surf_pt, spectral, 30.0, 45.0, f_grid, arts.Vector([0.0]), aa_inc, arts.Vector([0.0]), aa_scat
 ).brdf_matrix_specular)[0, 0, 0, 0, 0]
 
-assert np.allclose(r_method, r_fresnel, atol=1e-14), \
-    f"A scalar reflectance is Fresnel reflection at normal incidence\n{r_method}\n!=\n{r_fresnel}"
+assert np.allclose(mirror, r_fresnel, atol=1e-14), \
+    f"A scalar reflectance is Fresnel reflection at normal incidence\n{mirror}\n!=\n{r_fresnel}"
 
 for fi in range(len(f_grid)):
     # Specular BRDF: the same at all angles
@@ -98,30 +89,29 @@ for fi in range(len(f_grid)):
             for zs in range(len(za_scat)):
                 for as_ in range(len(aa_scat)):
                     m = brdf[fi, zi, ai, zs, as_]
-                    assert np.allclose(m, r_method, atol=1e-14), \
-                        f"Specular BRDF differs from spectral_surf_reflFlatScalar\n{m}\n!=\n{r_method}"
+                    assert np.allclose(m, mirror, atol=1e-14), \
+                        f"Specular BRDF differs from an isotropic mirror\n{m}\n!=\n{mirror}"
     # Specular emissivity: what is not reflected
     for zs in range(len(za_scat)):
         for as_ in range(len(aa_scat)):
             me = emiss[fi, zs, as_]
-            assert np.allclose(me + r_method, np.eye(4), atol=1e-14), \
-                f"Specular reflectance and emissivity must add to I4\n{me}\n+\n{r_method}"
+            assert np.allclose(me + mirror, np.eye(4), atol=1e-14), \
+                f"Specular reflectance and emissivity must add to I4\n{me}\n+\n{mirror}"
 print("Test 2 passed: flat-scalar BRDF/emissivity values")
 
 # ---------------------------------------------------------------------------
-# Test 3: Clamping of out-of-range reflectivity
+# Test 3: A reflectivity outside [0, 1]
 # ---------------------------------------------------------------------------
-spectral["out of range"] = geodetic_field([1e10, 1e12], [0.0], [0.0], [-1.0, 2.0])
-sc_c = arts.FlatScalarSurfaceScatterer("out of range")
-props_c = sc_c.get_surface_scattering_model_properties(
-    surf_pt, spectral, 0.0, 0.0, arts.Vector([1e10, 1e12]), za_inc, aa_inc, za_scat, aa_scat)
-brdf_c = np.array(props_c.brdf_matrix_specular)
-emiss_c = np.array(props_c.emissivity_vector_specular)
-assert float(brdf_c[0, 0, 0, 0, 0, 0, 0]) == 0.0, "R=-1 must clamp to 0"
-assert float(brdf_c[1, 0, 0, 0, 0, 0, 0]) == 1.0, "R=2 must clamp to 1"
-assert float(emiss_c[0, 0, 0, 0, 0]) == 1.0
-assert float(emiss_c[1, 0, 0, 0, 0]) == 0.0
-print("Test 3 passed: clamping of out-of-range values")
+spectral["out of range"] = geodetic_field([1e10, 1e12], [0.0], [0.0], [-0.1, 1.1])
+for model in (arts.FlatScalarSurfaceScatterer, arts.LambertianSurfaceScatterer):
+    for freq in (1e10, 1e12):
+        try:
+            model("out of range").get_surface_scattering_model_properties(
+                surf_pt, spectral, 0.0, 0.0, arts.Vector([freq]), za_inc, aa_inc, za_scat, aa_scat)
+        except RuntimeError:
+            continue
+        raise AssertionError(f"{model.__name__} must refuse a reflectivity outside [0, 1]")
+print("Test 3 passed: values outside [0, 1] are refused")
 
 # ---------------------------------------------------------------------------
 # Test 4: Homogeneous field reflectivity == constant reflectivity

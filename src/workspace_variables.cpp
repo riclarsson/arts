@@ -642,24 +642,6 @@ into a different unit, e.g., from [W / m :math:`^2` sr Hz] to Kelvin.
       .default_value = "SpectralRadianceUnitType::unit",
   };
 
-  wsv_data["spectral_surf_refl"] = {
-      .desc = R"--(Spectral surface reflectance.
-
-Shape: *freq_grid*
-)--",
-      .type = "MuelmatVector",
-      .dims = {"NFREQ"},
-  };
-
-  wsv_data["spectral_surf_refl_jac"] = {
-      .desc = R"--(Spectral surface reflectance jacobian.
-
-Shape: *jac_targets* - target count x *freq_grid*
-)--",
-      .type = "MuelmatMatrix",
-      .dims = {"NTARGET", "NFREQ"},
-  };
-
   wsv_data["spectral_tramat_path"] = {
       .desc =
           R"--(Transmission matrices and derivatives along the propagation path.
@@ -754,16 +736,6 @@ See *SubsurfaceSpectralField*.
 )--",
       .type          = "SubsurfaceSpectralField",
       .default_value = "SubsurfaceSpectralField()",
-  };
-
-  wsv_data["tessem_neth"] = {
-      .desc = R"--(TESSEM neural network for horizontal-polarization emissivity.)--",
-      .type = "TessemNN",
-  };
-
-  wsv_data["tessem_netv"] = {
-      .desc = R"--(TESSEM neural network for vertical-polarization emissivity.)--",
-      .type = "TessemNN",
   };
 
   wsv_data["telsem_atlas"] = {

@@ -9,11 +9,16 @@ namespace surface_scattering {
 
 FlatScalarSurfaceScatterer::FlatScalarSurfaceScatterer(String reflectivity_) : reflectivity(std::move(reflectivity_)) {}
 
+SurfaceDependence FlatScalarSurfaceScatterer::dependence(const SurfaceSpectralField& surf_spectral_field) const {
+  return {.frequency = in_spectral_field({reflectivity}, surf_spectral_field), .azimuth = false};
+}
+
 SurfaceScatteringModelProperties FlatScalarSurfaceScatterer::get_surface_scattering_model_properties(
-    const SurfacePoint&                  surf_point,
-    const SurfaceSpectralField&          surf_spectral_field,
-    Numeric                              lat,
-    Numeric                              lon,
+    const SurfacePoint&         surf_point,
+    const SurfaceSpectralField& surf_spectral_field,
+    Numeric                     lat,
+    Numeric                     lon,
+    Numeric /*n_above*/,
     const AscendingGrid&                 f_grid,
     const Vector&                        za_inc_grid,
     const Vector&                        aa_inc_grid,
@@ -21,7 +26,7 @@ SurfaceScatteringModelProperties FlatScalarSurfaceScatterer::get_surface_scatter
     const Vector&                        aa_scat_grid,
     const std::vector<SurfaceParameter>& derivatives) const {
   const ModelParameter parameter(reflectivity, surf_point, surf_spectral_field, f_grid, lat, lon);
-  const auto [r, dr] = limited_reflectivity(parameter.values);
+  const Vector         r = reflectivities(parameter);
 
   SpecularReflectance R{.values = MuelmatVector(f_grid.size()), .derivatives = {}};
   for (Size iv = 0; iv < f_grid.size(); iv++) R.values[iv] = rtepack::power_reflectance(r[iv]);
@@ -30,7 +35,7 @@ SurfaceScatteringModelProperties FlatScalarSurfaceScatterer::get_surface_scatter
   for (Size k = 0; k < derivatives.size(); k++) {
     if (derivatives[k].key != parameter.key) continue;
     R.derivatives[k].resize(f_grid.size());
-    for (Size iv = 0; iv < f_grid.size(); iv++) R.derivatives[k][iv] = rtepack::power_reflectance(dr[iv]);
+    R.derivatives[k] = rtepack::power_reflectance(1.0);
   }
 
   // The same at all angles

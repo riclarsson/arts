@@ -48,10 +48,7 @@ inline const SurfacePropertyTag tessem_salinity{"salinity"};
 [[nodiscard]] Muelmat telsem_reflectance(
     const TelsemAtlas& atlas, Numeric lat, Numeric lon, Numeric frequency, Numeric angle, Numeric max_distance);
 
-/** TESSEM (specular) ocean surface scattering model, see tessem_reflectance
- *
- * Shares its reflectance with the workspace method spectral_surf_reflTessem.
- */
+/// TESSEM (specular) ocean surface scattering model, see tessem_reflectance
 struct TessemSurfaceScatterer {
   /// Network of the horizontal emissivity
   TessemNN neth;
@@ -59,11 +56,15 @@ struct TessemSurfaceScatterer {
   /// Network of the vertical emissivity
   TessemNN netv;
 
+  /// What the reflection changes with, besides the angles to the normal
+  [[nodiscard]] SurfaceDependence dependence(const SurfaceSpectralField& surf_spectral_field) const;
+
   [[nodiscard]] SurfaceScatteringModelProperties get_surface_scattering_model_properties(
       const SurfacePoint&                  surf_point,
       const SurfaceSpectralField&          surf_spectral_field,
       Numeric                              lat,
       Numeric                              lon,
+      Numeric                              n_above,
       const AscendingGrid&                 f_grid,
       const Vector&                        za_inc_grid,
       const Vector&                        aa_inc_grid,
@@ -72,10 +73,7 @@ struct TessemSurfaceScatterer {
       const std::vector<SurfaceParameter>& derivatives = {}) const;
 };
 
-/** TELSEM (specular) land surface scattering model, see telsem_reflectance
- *
- * Shares its reflectance with the workspace method spectral_surf_reflTelsem.
- */
+/// TELSEM (specular) land surface scattering model, see telsem_reflectance
 struct TelsemSurfaceScatterer {
   /// The atlas
   TelsemAtlas atlas;
@@ -83,11 +81,15 @@ struct TelsemSurfaceScatterer {
   /// Largest distance to the nearest atlas cell [deg], or negative to demand the cell itself
   Numeric max_distance{-1.0};
 
+  /// What the reflection changes with, besides the angles to the normal
+  [[nodiscard]] SurfaceDependence dependence(const SurfaceSpectralField& surf_spectral_field) const;
+
   [[nodiscard]] SurfaceScatteringModelProperties get_surface_scattering_model_properties(
       const SurfacePoint&                  surf_point,
       const SurfaceSpectralField&          surf_spectral_field,
       Numeric                              lat,
       Numeric                              lon,
+      Numeric                              n_above,
       const AscendingGrid&                 f_grid,
       const Vector&                        za_inc_grid,
       const Vector&                        aa_inc_grid,

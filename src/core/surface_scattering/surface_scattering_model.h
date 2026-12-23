@@ -73,6 +73,9 @@ struct MapOfSurfaceScatteringModel {
    * A model of weight zero is not evaluated, so that it need not be defined at
    * the point.  A component that no evaluated model has stays missing.
    *
+   * n_above is the refractive index of the medium that the radiation
+   * propagates in, at the surface.
+   *
    * The derivatives are by the properties that the models read, and by the
    * masks, which change the weights.  Those by a mask are zero for
    * Weighting::Maximum, and need the model to be defined at the point also
@@ -83,12 +86,17 @@ struct MapOfSurfaceScatteringModel {
       const SurfaceSpectralField&                              surf_spectral_field,
       Numeric                                                  lat,
       Numeric                                                  lon,
+      Numeric                                                  n_above,
       const AscendingGrid&                                     f_grid,
       const Vector&                                            za_inc_grid,
       const Vector&                                            aa_inc_grid,
       const Vector&                                            za_scat_grid,
       const Vector&                                            aa_scat_grid,
       const std::vector<surface_scattering::SurfaceParameter>& derivatives = {}) const;
+
+  /// What the reflection by the models with a weight at the point changes with, besides the angles to the normal
+  [[nodiscard]] surface_scattering::SurfaceDependence dependence(const SurfacePoint&         surf_point,
+                                                                 const SurfaceSpectralField& surf_spectral_field) const;
 
   // Weighting options for combining multiple models.  The raw per-model
   // weights are the SurfacePoint mask values under the model's name key
@@ -105,6 +113,7 @@ struct MapOfSurfaceScatteringModel {
   Weighting weighting_option = Weighting::Maximum;
 
  private:
+  [[nodiscard]] Vector weighting(const SurfacePoint& surf_point) const;
   [[nodiscard]] Vector maximum_weighting(const SurfacePoint& surf_point) const;
   [[nodiscard]] Vector average_weighting(const SurfacePoint& surf_point) const;
 

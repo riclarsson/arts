@@ -94,7 +94,8 @@ emissivity (see :ref:`Sec Empirical microwave surface emissivity`).  The equatio
      - Specular; refractive index :math:`n_2(\nu)` under medium :math:`n_1`
      - ``refractive_index`` and, if the surface absorbs,
        ``refractive_index_imag``, the names of the parts of :math:`n_2`, and
-       ``n1`` (a :class:`float`, default 1.0)
+       ``n1`` (a :class:`float`, or None for the refractive index of the ray
+       path at the surface, which is the default)
    * - :class:`~pyarts3.arts.FlatScalarSurfaceScatterer`
      - Specular; angle-independent reflectance :math:`R(\nu)`
      - ``reflectivity``, the name of :math:`R`
@@ -122,8 +123,8 @@ interpolation, and their extrapolation are described in :doc:`user.surf_field`.
 
 The properties are evaluated at the surface hit point for every frequency of the
 simulation ``freq_grid``, so the frequencies of the data need not be those of the
-simulation.  Reflectivities are expected in [0, 1] and are clamped; refractive
-indices and ``n1`` must be positive.
+simulation.  Reflectivities must be in [0, 1], and refractive indices and ``n1``
+must be positive.  Anything else is an error.
 
 Building models and registering them
 ************************************
@@ -226,7 +227,7 @@ Jacobian.  Target a property in the field that holds it:
 - The derivatives by the masks are those of the weights of ``Average``.  They are
   zero with ``Maximum``.  A model whose mask is zero at a point still has a
   derivative by it, so with a mask as target the model needs data there too.
-- A reflectivity outside [0, 1] is clamped and has a zero derivative.
+- A retrieval that takes a reflectivity outside [0, 1] stops with an error.
 - The derivative by the elevation does not include the change of the normal.
 
 See :doc:`user.oem` for how to retrieve the targets.
@@ -259,22 +260,34 @@ chain the scattering methods for you:
      - Init + Diffuse + Specular + DiffuseDirect + SpecularDirect, with the
        sun and emission de-duplicated
      - Sky **and** sun beams, each counted exactly once
-   * - ``SurfaceScatteringModelDiffuseOnly``
+   * - ``SurfaceScatteringModelNoDirect``
      - Init + Diffuse + Specular (no sun beams)
      - Passive thermal-IR / microwave, no sun
+   * - ``SurfaceScatteringModelSpecularOnly``
+     - Init + Specular
+     - Surfaces of only Fresnel, flat scalar, TESSEM and TELSEM models, which
+       are mirrors.  A diffuse model is an error
    * - ``SurfaceScatteringModelDirectOnly``
      - Init + DiffuseDirect + SpecularDirect (sun beams only)
      - Cheap optical glint / solar reflection only
 
-The non-``Direct`` methods additionally require the quadrature grids
+The ``…Diffuse`` method additionally requires the quadrature grids
 :attr:`~pyarts3.workspace.Workspace.zen_grid`,
 :attr:`~pyarts3.workspace.Workspace.az_grid` and their weights
 :attr:`~pyarts3.workspace.Workspace.zen_grid_weights`,
 :attr:`~pyarts3.workspace.Workspace.az_grid_weights`; the ``Direct`` methods
 require :attr:`~pyarts3.workspace.Workspace.suns` and
-``ray_path_obs_agenda``.  The legacy options ``Blackbody``,
-``Transmission``, and ``SurfaceReflectance`` do not use ``surf_models`` —
-see :doc:`user.surface_emissivity` for the reflectance path.
+``ray_path_obs_agenda``.  A mirror needs neither:
+
+.. code-block:: python
+
+  ws.surf_models = arts.MapOfSurfaceScatteringModel()
+  ws.surf_models.add("water", arts.FresnelSurfaceScatterer("water refractive index"))
+  ws.surf_field["water"] = 1.0
+  ws.surf_field["water refractive index"] = 2.7
+  ws.spectral_rad_surf_agendaSet(option="SurfaceScatteringModelSpecularOnly")
+
+The options ``Blackbody`` and ``Transmission`` do not use ``surf_models``.
 
 The quadrature grids
 ********************
@@ -328,7 +341,7 @@ but then you own the de-duplication yourself:
   added twice.
 
 With these set correctly, the identity
-``full = DiffuseOnly + DirectOnly − one emission term`` holds to machine
+``full = NoDirect + DirectOnly − one emission term`` holds to machine
 precision whenever no traced direction contains a sun — a useful regression
 check.
 
@@ -373,6 +386,10 @@ call ``vdisort_settingsSurfaceScatteringModel`` or
   needs a ``fourier_mode_dimension`` above 1, and more modes the narrower the
   glint or the hot spot is.  The gin ``azimuth_quadrature_points`` sets how
   finely the azimuth is sampled for the modes.
+- **Keep constant properties in** ``surf_field``.  The reflection is computed at
+  every frequency if a model reads a property from ``surf_spectral_field``, and
+  otherwise only once.  This matters for the rough sea and the land surfaces
+  with many frequencies.
 - **User directions of the cores.**  The solver classes in ``arts.disort`` and
   ``arts.vdisort`` take the surface as a ``SurfaceReflection``, and a
   calculation at user angles needs the reflection into these too.
@@ -392,7 +409,7 @@ Gotchas
      doubles the surface emission.
    - **Sun double count**: the same chain without ``exclude_suns = 1``
      doubles the sun; the reverse mistake — ``exclude_suns = 1`` under
-     ``DiffuseOnly`` — deletes the sun entirely.
+     ``NoDirect`` — deletes the sun entirely.
    - **Zero masks** behave differently under ``Maximum`` (full blend) and
      ``Average`` (surface off); negative masks abort.
    - **Weight convention**: pure ``sin(za) dza daa`` weights reflect a

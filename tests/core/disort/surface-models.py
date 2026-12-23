@@ -2,6 +2,7 @@
 
 1. The Lambertian model gives the solver settings its reflectivity, also with the sun and
    a reflectivity that depends on frequency, and the Fresnel model the Fresnel equations.
+   Each frequency has the reflection of its own sun, also above a sea that is the same at all.
 2. The upward radiance above an absorbing atmosphere is that of a ray traced to the
    same *surf_models*, for every model and for a mix of them by surface masks.
 
@@ -87,14 +88,14 @@ ws.ray_point.pos = [0.0, LAT, LON]
 # %% 1. The settings
 
 
-def settings(solver, sun):
-    """The solver's settings with the surface of the models"""
+def settings(solver, sun, freqs=FREQS, sun_zenith=40.0):
+    """The solver's settings with the surface of the models, below a sun of the given strengths and zenith angles"""
     settings = getattr(arts, "VDisortSettings" if solver == "vdisort" else "DisortSettings")()
-    settings.freq_grid = FREQS
+    settings.freq_grid = freqs
     settings.quadrature_dimension = NQUAD
     settings.fourier_mode_dimension = NMODES
-    settings.solar_zenith_angle = [40.0, 40.0]
-    source = np.full(2, float(sun))
+    settings.solar_zenith_angle = np.full(len(freqs), sun_zenith)
+    source = np.full(len(freqs), sun, dtype=float)
     settings.solar_source = source if solver == "disort" else source[:, None] * [1.0, 0.0, 0.0, 0.0]
     setattr(ws, f"{solver}_settings", settings)
     getattr(ws, f"{solver}_settingsSurfaceScatteringModel")()
@@ -134,6 +135,46 @@ assert np.asarray(settings("vdisort", False).surface_brdf).size == 0
 scalar = settings("disort", False)
 np.testing.assert_allclose(scalar.surface_specular, [(vertical + horizontal) / 2] * 2, atol=1e-14)
 
+# A rough sea, against the sums over the azimuth of its reflection into the streams from these and from each sun
+waves = arts.CoxMunkSurfaceScatterer("wind speed", "water index")
+ws.surf_field["water index"] = 5.0
+ws.surf_models.add("waves", waves)
+ws.surf_field["waves"] = 1.0
+set_masks()
+
+sun_strength = np.array([1.0, 1.0, 1.0, 0.0, 1.0])
+sun_zenith = np.array([30.0, 60.0, 30.0, 30.0, 120.0])
+MU_SUN = np.where((sun_strength > 0) & (sun_zenith < 90), np.cos(np.deg2rad(sun_zenith)), np.nan)
+
+azimuth = np.arange(0.0, 360.0, 0.5)
+point = ws.surf_field(LAT, LON)
+point.normal = [180.0, 0.0]
+
+
+def modes(mu_in):
+    """(2 - delta_m0) times the mean of the reflection times cos(m azimuth) [m, out, in]"""
+    brdf = np.asarray(waves.get_surface_scattering_model_properties(
+        point, arts.SurfaceSpectralField(), LAT, LON, [FREQS[0]], np.rad2deg(np.arccos(mu_in)), azimuth,
+        np.rad2deg(np.arccos(MU)), [180.0]).brdf_matrix_diffuse)[0, :, :, :, 0, 0, 0]
+    cosines = np.cos(np.arange(NMODES)[:, None] * np.deg2rad(azimuth)) * np.where(np.arange(NMODES) == 0, 1, 2)[:, None]
+    return np.einsum("mk,jki->mij", cosines, brdf) / len(azimuth)
+
+
+for solver in ("disort", "vdisort"):
+    solved = settings(solver, sun_strength, np.linspace(20e9, 100e9, len(sun_strength)), sun_zenith)
+    diffuse, beam = np.asarray(solved.surface_brdf), np.asarray(solved.surface_beam_brdf)
+    if solver == "vdisort":
+        diffuse, beam = (np.pi / 2 * x[:, arts.vdisort.cosine_mode, ..., 0, 0] for x in (diffuse, beam))
+
+    np.testing.assert_allclose(solved.surface_beam_mu, MU_SUN, atol=1e-14)
+    for i, mu_sun in enumerate(MU_SUN):
+        np.testing.assert_allclose(diffuse[i], modes(MU), atol=1e-8, err_msg=f"{solver}, frequency {i}")
+        if not np.isnan(mu_sun):
+            np.testing.assert_allclose(beam[i], modes(mu_sun[None])[..., 0], atol=1e-8, err_msg=f"{solver}, sun {i}")
+
+ws.surf_field["waves"] = 0.0
+set_masks(soil=1.0)
+
 with tempfile.TemporaryDirectory() as path:
     scalar.savexml(f"{path}/settings.xml")
     np.testing.assert_array_equal(arts.DisortSettings.fromxml(f"{path}/settings.xml").surface_specular,
@@ -150,7 +191,7 @@ ws.spectral_rad_path_agendaSet(option="Emission")
 ws.spectral_rad_space_agendaSet(option="UniformCosmicBackground")
 ws.spectral_rad_incoming_agendaSet(option="Emission")
 ws.spectral_rad_closed_surf_agendaSet(option="Blackbody")
-ws.spectral_rad_surf_agendaSet(option="SurfaceScatteringModelDiffuseOnly")
+ws.spectral_rad_surf_agendaSet(option="SurfaceScatteringModelNoDirect")
 
 # The integral over the hemisphere of an axisymmetric radiance, with weights that hold the cosine and sum to 1
 za = np.rad2deg(np.arccos(MU))

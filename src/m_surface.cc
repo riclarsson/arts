@@ -124,196 +124,6 @@ void add_surface_radiation(StokvecVector&                                       
 }
 }  // namespace
 
-void spectral_surf_reflFlatRealFresnel(MuelmatVector&              spectral_surf_refl,
-                                       MuelmatMatrix&              spectral_surf_refl_jac,
-                                       const AscendingGrid&        freq_grid,
-                                       const SurfaceField&         surf_field,
-                                       const PropagationPathPoint& ray_point,
-                                       const JacobianTargets&      jac_targets) try {
-  ARTS_TIME_REPORT
-
-  //! NOTE: Feel free to change the name and style of this key, it is unique to this method
-  const SurfacePropertyTag refraction_target{"scalar refractive index"};
-
-  if (not surf_field.contains(refraction_target))
-    arts::user_error(R"--(Missing key property tag for method.
-
-Tag "scalar refractive index" not in the surface field.
-
-surf_field:
-{}
-)--",
-                     surf_field);
-
-  const SurfacePoint surf_point = surf_field.at(ray_point.latitude(), ray_point.longitude());
-  const Numeric      n1         = ray_point.nreal;
-  const Numeric      n2         = surf_point[refraction_target];
-  const Size         nf         = freq_grid.size();
-
-  const surface_scattering::SpecularReflection reflection(ray_point.los, surf_point);
-
-  spectral_surf_refl.resize(nf);
-  spectral_surf_refl_jac.resize(jac_targets.target_count(), nf);
-
-  const Muelmat R        = reflection(surface_scattering::fresnel_reflectance(n1, n2, reflection.angle));
-  spectral_surf_refl     = R;
-  spectral_surf_refl_jac = Muelmat{0.0};
-
-  for (auto& target : jac_targets.surf) {
-    if (target.type == refraction_target) {
-      spectral_surf_refl_jac[target.target_pos] =
-          reflection(surface_scattering::fresnel_reflectance_derivative(n1, n2, reflection.angle, 1.0));
-    }
-  }
-}
-ARTS_METHOD_ERROR_CATCH
-
-void spectral_surf_reflFlatScalar(MuelmatVector&              spectral_surf_refl,
-                                  MuelmatMatrix&              spectral_surf_refl_jac,
-                                  const AscendingGrid&        freq_grid,
-                                  const SurfaceField&         surf_field,
-                                  const PropagationPathPoint& ray_point,
-                                  const JacobianTargets&      jac_targets) try {
-  ARTS_TIME_REPORT
-
-  //! NOTE: Feel free to change the name and style of this key, it is unique to this method
-  const SurfacePropertyTag reflectance_target{"flat scalar reflectance"};
-
-  if (not surf_field.contains(reflectance_target))
-    arts::user_error(R"--(Missing key property tag for method.
-
-Tag "flat scalar reflectance" not in the surface field.
-
-surf_field:
-{}
-)--",
-                     surf_field);
-
-  const Numeric      lat        = ray_point.pos[1];
-  const Numeric      lon        = ray_point.pos[2];
-  const SurfacePoint surf_point = surf_field.at(lat, lon);
-  const Numeric      R          = surf_point[reflectance_target];
-  const Size         nf         = freq_grid.size();
-
-  if (R < 0.0 or R > 1.0) arts::user_error("Flat scalar reflectance must be between 0 and 1, but is {}.", R);
-
-  spectral_surf_refl.resize(nf);
-  spectral_surf_refl_jac.resize(jac_targets.target_count(), nf);
-
-  // An isotropic mirror, Rv = -Rh = sqrt(R): a power reflectance has no phase between them
-  const surface_scattering::SpecularReflection reflection(ray_point.los, surf_point);
-
-  spectral_surf_refl     = reflection(rtepack::power_reflectance(R));
-  spectral_surf_refl_jac = Muelmat{0.0};
-
-  for (auto& target : jac_targets.surf) {
-    if (target.type == reflectance_target) {
-      spectral_surf_refl_jac[target.target_pos] = reflection(rtepack::power_reflectance(1.0));
-    }
-  }
-}
-ARTS_METHOD_ERROR_CATCH
-
-void spectral_radSurfaceReflectance(const Workspace&               ws,
-                                    StokvecVector&                 spectral_rad,
-                                    StokvecMatrix&                 spectral_rad_jac,
-                                    const AscendingGrid&           freq_grid,
-                                    const AtmField&                atm_field,
-                                    const SurfaceField&            surf_field,
-                                    const SubsurfaceField&         subsurf_field,
-                                    const AtmSpectralField&        atm_spectral_field,
-                                    const SurfaceSpectralField&    surf_spectral_field,
-                                    const SubsurfaceSpectralField& subsurf_spectral_field,
-                                    const JacobianTargets&         jac_targets,
-                                    const PropagationPathPoint&    ray_point,
-                                    const Agenda&                  spectral_rad_obs_agenda,
-                                    const Agenda&                  spectral_rad_closed_surf_agenda,
-                                    const Agenda&                  spectral_surf_refl_agenda) try {
-  ARTS_TIME_REPORT
-
-  const Size         NF         = freq_grid.size();
-  const Size         NX         = jac_targets.x_size();
-  const Numeric      lat        = ray_point.pos[1];
-  const Numeric      lon        = ray_point.pos[2];
-  const SurfacePoint surf_point = surf_field.at(lat, lon);
-
-  MuelmatVector spectral_surf_refl;
-  MuelmatMatrix spectral_surf_refl_jac;
-  spectral_surf_refl_agendaExecute(ws,
-                                   spectral_surf_refl,
-                                   spectral_surf_refl_jac,
-                                   freq_grid,
-                                   surf_field,
-                                   ray_point,
-                                   jac_targets,
-                                   spectral_surf_refl_agenda);
-
-  // Get the direction of the incoming radiation
-  const Vector2 los = surface_scattering::mirror_los(ray_point.los, surf_point);
-
-  ArrayOfPropagationPathPoint ray_path;
-  StokvecVector               spectral_rad_surface;
-  StokvecMatrix               spectral_rad_jac_surface;
-
-  spectral_rad_obs_agendaExecute(ws,
-                                 spectral_rad,
-                                 spectral_rad_jac,
-                                 ray_path,
-                                 freq_grid,
-                                 jac_targets,
-                                 ray_point.pos,
-                                 los,
-                                 atm_field,
-                                 surf_field,
-                                 subsurf_field,
-                                 atm_spectral_field,
-                                 surf_spectral_field,
-                                 subsurf_spectral_field,
-                                 spectral_rad_obs_agenda);
-
-  spectral_rad_surf_agendaExecute(ws,
-                                  spectral_rad_surface,
-                                  spectral_rad_jac_surface,
-                                  freq_grid,
-                                  jac_targets,
-                                  ray_point,
-                                  surf_field,
-                                  subsurf_field,
-                                  spectral_rad_closed_surf_agenda);
-
-#pragma omp parallel for collapse(2) if (not arts_omp_in_parallel())
-  for (Size i = 0; i < NF; i++) {
-    for (Size j = 0; j < NX; j++) {
-      spectral_rad_jac[i, j] =
-          rtepack::reflection(spectral_rad_jac[i, j], spectral_surf_refl[i], spectral_rad_jac_surface[i, j]);
-    }
-  }
-
-  // The derivatives of the value of each target, by its stored values or, for the data of a model, by those of its
-  // inputs, see jac_targetsFinalize for the targets of the data of models
-  SurfaceKeyedFlatWeights derivatives;
-  FlatWeights             weights;
-  for (auto& target : jac_targets.surf) {
-    std::ignore = surf_field.single_value(derivatives, target.type, lat, lon);
-    jac_targets.state_weights(weights, derivatives);
-
-#pragma omp parallel for if (not arts_omp_in_parallel())
-    for (Size i = 0; i < NF; i++) {
-      for (const auto& [j, w] : weights) {
-        spectral_rad_jac[i, j] +=
-            w * rtepack::dreflection(
-                    spectral_rad[i], spectral_surf_refl_jac[target.target_pos, i], spectral_rad_surface[i]);
-      }
-    }
-  }
-
-#pragma omp parallel for if (not arts_omp_in_parallel())
-  for (Size i = 0; i < NF; i++) {
-    spectral_rad[i] = rtepack::reflection(spectral_rad[i], spectral_surf_refl[i], spectral_rad_surface[i]);
-  }
-}
-ARTS_METHOD_ERROR_CATCH
-
 void spectral_radSurfaceDepolarization(StokvecVector&              spectral_rad,
                                        StokvecMatrix&              spectral_rad_jac,
                                        const AscendingGrid&        freq_grid,
@@ -438,6 +248,7 @@ void spectral_radSurfaceScatteringDiffuse(const Workspace&                   ws,
                                                                                               surf_spectral_field,
                                                                                               ray_point.latitude(),
                                                                                               ray_point.longitude(),
+                                                                                              ray_point.nreal,
                                                                                               freq_grid,
                                                                                               zen_grid,
                                                                                               az_grid,
@@ -570,7 +381,8 @@ void spectral_radSurfaceScatteringSpecular(const Workspace&                   ws
                                            const ArrayOfSun&                  suns,
                                            const Agenda&                      spectral_rad_incoming_agenda,
                                            const Agenda&                      spectral_rad_closed_surf_agenda,
-                                           const Index&                       exclude_suns) try {
+                                           const Index&                       exclude_suns,
+                                           const Index&                       specular_only) try {
   ARTS_TIME_REPORT
 
   if (surf_field.bad_ellipsoid())
@@ -584,7 +396,7 @@ void spectral_radSurfaceScatteringSpecular(const Workspace&                   ws
   const SurfacePoint surf_point = surf_field.at(ray_point.pos[1], ray_point.pos[2]);
 
   // Incoming direction is the mirror reflection of the outgoing direction
-  // about the local surface normal (see spectral_radSurfaceReflectance)
+  // about the local surface normal
   const Vector2 los_in = surface_scattering::mirror_los(ray_point.los, surf_point);
 
   // Sun-beam exclusion, the same geometric disc test as the first gate of
@@ -614,12 +426,20 @@ void spectral_radSurfaceScatteringSpecular(const Workspace&                   ws
                                                                                               surf_spectral_field,
                                                                                               ray_point.latitude(),
                                                                                               ray_point.longitude(),
+                                                                                              ray_point.nreal,
                                                                                               freq_grid,
                                                                                               za_in,
                                                                                               aa_in,
                                                                                               za_out,
                                                                                               aa_out,
                                                                                               surface.parameters);
+
+  if (specular_only and surface_props.brdf_matrix_diffuse)
+    arts::user_error(
+        "The surface at latitude {} and longitude {} is not only specular, so its diffuse reflection and emission "
+        "would be missing.",
+        ray_point.latitude(),
+        ray_point.longitude());
 
   // get the subsurface emission
   StokvecVector spectral_rad_surface;
@@ -747,6 +567,7 @@ void spectral_radSurfaceScatteringSpecularDirect(const Workspace&               
                                                                                             surf_spectral_field,
                                                                                             ray_point.latitude(),
                                                                                             ray_point.longitude(),
+                                                                                            ray_point.nreal,
                                                                                             freq_grid,
                                                                                             za_in,
                                                                                             aa_in,
@@ -792,6 +613,7 @@ void spectral_radSurfaceScatteringSpecularDirect(const Workspace&               
                                                                                                  surf_spectral_field,
                                                                                                  ray_point.latitude(),
                                                                                                  ray_point.longitude(),
+                                                                                                 ray_point.nreal,
                                                                                                  freq_grid,
                                                                                                  Vector{0.0},
                                                                                                  Vector{0.0},
@@ -895,6 +717,7 @@ void spectral_radSurfaceScatteringDiffuseDirect(const Workspace&                
                                                                                             surf_spectral_field,
                                                                                             ray_point.latitude(),
                                                                                             ray_point.longitude(),
+                                                                                            ray_point.nreal,
                                                                                             freq_grid,
                                                                                             za_in,
                                                                                             aa_in,
@@ -942,6 +765,7 @@ void spectral_radSurfaceScatteringDiffuseDirect(const Workspace&                
                                                                                                  surf_spectral_field,
                                                                                                  ray_point.latitude(),
                                                                                                  ray_point.longitude(),
+                                                                                                 ray_point.nreal,
                                                                                                  freq_grid,
                                                                                                  Vector{0.0},
                                                                                                  Vector{0.0},

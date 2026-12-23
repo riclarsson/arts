@@ -37,14 +37,15 @@ template <auto fourier_reflection, typename T> void surface_interface(py::class_
          const Vector&                      mu_out,
          const Vector&                      mu_in,
          Numeric                            mu0,
-         Index                              azimuth_quadrature_points) {
-        return fourier_reflection(
-            surface_scattering::HorizontalSurface(surf_models, surf_field, surf_spectral_field, lat, lon, mu_out),
-            freq,
-            number_of_modes,
-            mu_in,
-            mu0,
-            azimuth_quadrature_points);
+         Index                              azimuth_quadrature_points,
+         Numeric                            n_above) {
+        return fourier_reflection(surface_scattering::HorizontalSurface(
+                                      surf_models, surf_field, surf_spectral_field, lat, lon, n_above, mu_out),
+                                  freq,
+                                  number_of_modes,
+                                  mu_in,
+                                  mu0,
+                                  azimuth_quadrature_points);
       },
       "surf_models"_a,
       "surf_field"_a,
@@ -57,6 +58,7 @@ template <auto fourier_reflection, typename T> void surface_interface(py::class_
       "mu_in"_a,
       "mu0"_a                       = std::numeric_limits<Numeric>::quiet_NaN(),
       "azimuth_quadrature_points"_a = 100,
+      "n_above"_a                   = 1.0,
       R"(The reflection of surface models at a position, as horizontal ground.
 
 Parameters
@@ -85,7 +87,10 @@ mu_in : ~pyarts3.arts.Vector
 mu0 : float
     Cosine of the direct beam, or NaN without a beam.
 azimuth_quadrature_points : int
-    The number of azimuths of the quadrature that gives the modes.
+    The number of azimuths of the quadrature that gives the modes, if the
+    reflection depends on azimuth.
+n_above : float
+    The refractive index of the atmosphere at the surface.
 )");
 }
 }  // namespace

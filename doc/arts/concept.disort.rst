@@ -960,12 +960,19 @@ surface, :math:`\boldsymbol b^\uparrow_m` is the upward radiance itself.
 
 *Coupled media.*  The same reading serves an interface between the
 atmosphere and a medium below: :math:`\boldsymbol b^\uparrow_m` is then that
-medium's upward radiance, and :math:`\boldsymbol 1-\boldsymbol{\mathcal R}_m`
-is the transmission complementary to the interface's reflection, the operator
-also applied to the atmosphere's radiance entering the medium.  It conserves
-flux for any incident field and reduces to Kirchhoff's law for the Planck
-radiance, but it is not the angular transmission of a refracting interface,
-which needs a model of its own.
+medium's upward radiance at the interface.  The interface reflects and
+transmits the same from either side, so with the atmosphere's downward radiance
+:math:`\boldsymbol a^\downarrow_m` there, the radiance that enters the medium is
+
+.. math::
+
+   \boldsymbol b^\downarrow_m=\bigl(\boldsymbol 1-\boldsymbol{\mathcal R}_m\bigr)\,
+     \boldsymbol a^\downarrow_m+\boldsymbol{\mathcal R}_m\,\boldsymbol b^\uparrow_m .
+
+The net flux is then the same on both sides for any radiance, and two media at
+one temperature are in equilibrium.  Without a surface the radiance is
+continuous, and the two media are one.  This is not the transmission of a
+refracting interface, which changes the direction and needs a model of its own.
 
 Global boundary-value matrix
 ****************************

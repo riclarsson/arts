@@ -2306,39 +2306,6 @@ spectral surface target of the factor is added.
       .in     = {"spectral_rad", "spectral_rad_jac", "freq_grid", "surf_spectral_field", "jac_targets", "ray_point"},
   };
 
-  wsm_data["spectral_radSurfaceReflectance"] = {
-      .desc =
-          R"--(Set surface spectral radiance to use sub-surface emission and Fresnel reflectance.
-
-The input path point must be close to the surface.
-
-The *spectral_rad_closed_surf_agenda* should produce the surface emission,
-though pure surface emission is fine.
-
-The surface field must contain the surface refractive index.
-The refractive index lives under the *SurfacePropertyTag* key "scalar refractive index".
-
-The derivatives by the data of a *SurfaceModelField* are carried to the inputs of the model,
-with the derivatives that the model gives with respect to their stored values, see
-*jac_targetsFinalize*.
-)--",
-      .author         = {"Richard Larsson"},
-      .out            = {"spectral_rad", "spectral_rad_jac"},
-      .in             = {"freq_grid",
-                         "atm_field",
-                         "surf_field",
-                         "subsurf_field",
-                         "atm_spectral_field",
-                         "surf_spectral_field",
-                         "subsurf_spectral_field",
-                         "jac_targets",
-                         "ray_point",
-                         "spectral_rad_obs_agenda",
-                         "spectral_rad_closed_surf_agenda",
-                         "spectral_surf_refl_agenda"},
-      .pass_workspace = true,
-  };
-
   wsm_data["spectral_radSurfaceScatteringInit"] = {
       .desc =
           R"--(Zero and size *spectral_rad* and *spectral_rad_jac* for surface scattering methods.
@@ -2468,6 +2435,10 @@ when a ``…Direct`` method is chained in the same agenda: those methods add eac
 once as a delta beam, and without the exclusion the sun would be counted twice.
 The default 0 keeps the sun inside the mirror-direction radiation, which is what a
 chain without a ``…Direct`` method needs.
+
+Set ``specular_only`` to 1 in a chain without *spectral_radSurfaceScatteringDiffuse*, as
+the *spectral_rad_surf_agenda* option ``SurfaceScatteringModelSpecularOnly`` does.  A
+surface with a diffuse part is then an error, for that part would be missing.
 )--",
       .author         = {"Manfred Brath"},
       .out            = {"spectral_rad", "spectral_rad_jac"},
@@ -2482,14 +2453,15 @@ chain without a ``…Direct`` method needs.
                          "suns",
                          "spectral_rad_incoming_agenda",
                          "spectral_rad_closed_surf_agenda"},
-      .gin            = {"exclude_suns"},
-      .gin_type       = {"Index"},
-      .gin_value      = {Index{0}},
+      .gin            = {"exclude_suns", "specular_only"},
+      .gin_type       = {"Index", "Index"},
+      .gin_value      = {Index{0}, Index{0}},
       .gin_desc       = {"If 1, incoming directions that hit a sun in *suns* are excluded "
                          "from the integration, because the sun beams are added separately "
                          "by the ``…Direct`` methods.  Set to 1 "
                          "when a Direct method is chained in the same "
-                         "*spectral_rad_surf_agenda*, 0 otherwise."},
+                         "*spectral_rad_surf_agenda*, 0 otherwise.",
+                         "If 1, a surface with a diffuse part is an error."},
       .pass_workspace = true,
   };
 
@@ -2731,77 +2703,6 @@ The unit is *spectral_rad_transform_op*.  See *SpectralRadianceUnitType* for val
           },
   };
 
-  wsm_data["spectral_surf_reflFlatRealFresnel"] = {
-      .desc =
-          R"--(Set the surface reflectance to the flat real Fresnel reflectance
-
-.. math::
-    \begin{array}{lcr}
-        \theta_2 &=& \arcsin\left(\frac{\Re{n_1}}{\Re{n_2}}\sin{\theta_1}\right)\\[5pt]
-        R_v &=& \frac{n_2\cos\left(\theta_1\right) -
-                      n_1\cos\left(\theta_2\right)}
-                     {n_2\cos\left(\theta_1\right) +
-                      n_1\cos\left(\theta_2\right)}\\[5pt]
-        R_h &=& \frac{n_1\cos\left(\theta_1\right) -
-                      n_2\cos\left(\theta_2\right)}
-                     {n_1\cos\left(\theta_1\right) +
-                      n_2\cos\left(\theta_2\right)},
-    \end{array}
-
-where :math:`\theta_1` is the angle of incidence, :math:`\theta_2` is the angle of refraction, and
-:math:`n_1` and :math:`n_2` are the refractive indices of the two media.
-
-We get :math:`n_1` and :math:`\theta_1` from the *ray_point* and extracts
-:math:`n_2` from the *surf_field* parameter ``"scalar refractive index"``.
-
-The reflectance matrix is
-
-.. math::
-    \mathbf{R} = \frac{1}{2}\left[
-    \begin{array}{cccc}
-            R_v\overline{R_v} + R_h\overline{R_h} & R_v\overline{R_v} - R_h\overline{R_h} & 0 & 0 \\
-            R_v\overline{R_v} - R_h\overline{R_h} & R_v\overline{R_v} + R_h\overline{R_h} & 0 & 0 \\
-            0 & 0 & \Re\left(R_h\overline{R_v} + R_v\overline{R_h}\right) & \Im\left(R_h\overline{R_v} - R_v\overline{R_h}\right) \\
-            0 & 0 & \Im\left(R_v\overline{R_h} - R_h\overline{R_v}\right) & \Re\left(R_h\overline{R_v} + R_v\overline{R_h}\right) \\
-    \end{array}\right]
-
-in the plane of incidence.  Where the surface slopes across the ray, it is turned
-to the polarization of the incoming and the reflected ray.
-)--",
-      .author = {"Richard Larsson"},
-      .out    = {"spectral_surf_refl", "spectral_surf_refl_jac"},
-      .in     = {"freq_grid", "surf_field", "ray_point", "jac_targets"},
-  };
-
-  wsm_data["spectral_surf_reflFlatScalar"] = {
-      .desc =
-          R"--(Set the surface reflectance to a flat scalar reflectance
-
-We get :math:`r` from the *surf_field* parameter ``"flat scalar reflectance"``.
-
-The reflectance is the same for vertical and horizontal polarization.
-A power reflectance carries no phase between the two, so the matrix is
-that of an isotropic mirror, :math:`R_v = -R_h = \sqrt{r}` in the
-convention of *spectral_surf_reflFlatRealFresnel*, which reverses
-circular polarization:
-
-.. math::
-    \mathbf{R} = \left[
-    \begin{array}{cccc}
-            r&0&0&0\\
-            0&r&0&0\\
-            0&0&-r&0\\
-            0&0&0&-r\\
-    \end{array}\right]
-
-in the plane of incidence.  Where the surface slopes across the ray, it is turned
-to the polarization of the incoming and the reflected ray.
-)--",
-      .author = {"Richard Larsson"},
-      .out    = {"spectral_surf_refl", "spectral_surf_refl_jac"},
-      .in     = {"freq_grid", "surf_field", "ray_point", "jac_targets"},
-  };
-
   wsm_data["tessem_nnReadAscii"] = {
       .desc      = R"--(Read an original TESSEM2 neural-network parameter file.)--",
       .author    = {"The ARTS developers"},
@@ -2822,51 +2723,6 @@ to the polarization of the incoming and the reflected ray.
       .gin_type  = {"String", "Index"},
       .gin_value = {std::nullopt, Index{0}},
       .gin_desc  = {"Path to a TELSEM2 ASCII atlas file.", "Month represented by the atlas (0 if unspecified)."},
-  };
-
-  wsm_data["spectral_surf_reflTessem"] = {
-      .desc   = R"--(Compute polarized specular ocean reflectance with TESSEM2.
-
-The method reads surface temperature from the canonical ``t`` entry and the
-properties ``"wind speed"`` [m/s] and ``"salinity"`` [kg/kg] from
-*surf_field*.  Spatially varying fields and surface Jacobian targets for all
-three inputs are supported.  Kirchhoff-consistent emission is supplied by the
-closed-surface agenda used by *spectral_radSurfaceReflectance*.
-
-The model gives the power reflectances :math:`r_v` and :math:`r_h` but not
-the phase between the amplitudes, so the U and V diagonal elements are
-:math:`-\sqrt{r_v r_h}`, as for a loss-free Fresnel surface below the
-Brewster angle.  Vertical and horizontal are relative to the plane of incidence.
-Where the surface slopes across the ray, the reflectance is turned to the
-polarization of the incoming and the reflected ray.
-)--",
-      .author = {"The ARTS developers"},
-      .out    = {"spectral_surf_refl", "spectral_surf_refl_jac"},
-      .in     = {"freq_grid", "surf_field", "ray_point", "jac_targets", "tessem_neth", "tessem_netv"},
-  };
-
-  wsm_data["spectral_surf_reflTelsem"] = {
-      .desc      = R"--(Compute polarized specular land reflectance with TELSEM2.
-
-The atlas selects the surface emissivity from the ray point's latitude and
-longitude and interpolates it in frequency and incidence angle.  Set
-``max_distance`` to a positive angular distance in degrees to permit nearest
-land-cell lookup; the default requires the requested cell to exist.
-
-The model gives the power reflectances :math:`r_v` and :math:`r_h` but not
-the phase between the amplitudes, so the U and V diagonal elements are
-:math:`-\sqrt{r_v r_h}`, as for a loss-free Fresnel surface below the
-Brewster angle.  Vertical and horizontal are relative to the plane of incidence.
-Where the surface slopes across the ray, the reflectance is turned to the
-polarization of the incoming and the reflected ray.
-)--",
-      .author    = {"The ARTS developers"},
-      .out       = {"spectral_surf_refl", "spectral_surf_refl_jac"},
-      .in        = {"freq_grid", "surf_field", "ray_point", "jac_targets", "telsem_atlas"},
-      .gin       = {"max_distance"},
-      .gin_type  = {"Numeric"},
-      .gin_value = {Numeric{-1}},
-      .gin_desc  = {"Maximum nearest-atlas-cell distance [degrees], or a negative value to disable nearest lookup."},
   };
 
   wsm_data["spectral_propmatWindFix"] = {
@@ -6789,14 +6645,9 @@ Supply observations with *oemSetMeasurement* before calling this method.
 This method allows setting up *disort_settings_agenda* by named options.
 A description of the options is given below.
 )--",
-        .author    = {"Richard Larsson"},
-        .out       = {"disort_settings_agenda"},
-        .gin       = {"layer_emission_setting",
-                      "scat_setting",
-                      "space_setting",
-                      "sun_setting",
-                      "surf_setting",
-                      other.gin[0]},
+        .author = {"Richard Larsson"},
+        .out    = {"disort_settings_agenda"},
+        .gin = {"layer_emission_setting", "scat_setting", "space_setting", "sun_setting", "surf_setting", other.gin[0]},
         .gin_type  = {"String", "String", "String", "String", "String", other.gin_type[0]},
         .gin_value = {String{"LinearInTau"},
                       String{"None"},
@@ -6804,13 +6655,12 @@ A description of the options is given below.
                       String{"None"},
                       String{"Thermal"},
                       other.gin_value[0]},
-        .gin_desc =
-            {"Layer emission settings",
-             "Scattering settings",
-             "Space settings",
-             "Sun settings",
-             "Surface settings",
-             other.gin_desc[0]},
+        .gin_desc  = {"Layer emission settings",
+                      "Scattering settings",
+                      "Space settings",
+                      "Sun settings",
+                      "Surface settings",
+                      other.gin_desc[0]},
     };
   }
   wsm_data["vdisort_settings_agendaSetup"] = vdisort_method("disort_settings_agendaSetup");
@@ -7400,6 +7250,10 @@ fields by setting the lower boundary of the atmospheric field to the upper bound
 of the subsurface field, and vice versa (in a relaxed linear interpolation way).
 The coupling is iterated until the change in the coupled boundary is below some
 relative tolerance or a maximum number of iterations is reached.
+
+The surface reflection of *atm_disort_settings* is that of the interface, from both
+sides, and the rest is transmitted.  The direct beam of a sun is not transmitted: that
+of the subsurface is from *subsurf_disort_settings*.
 )",
       .author    = {"Richard Larsson"},
       .out       = {"disort_spectral_rad_field", "quadrature"},
@@ -7448,6 +7302,10 @@ fields by setting the lower boundary of the atmospheric field to the upper bound
 of the subsurface field, and vice versa (in a relaxed linear interpolation way).
 The coupling is iterated until the change in the coupled boundary is below some
 relative tolerance or a maximum number of iterations is reached.
+
+The surface reflection of *atm_disort_settings* is that of the interface, from both
+sides, and the rest is transmitted.  The direct beam of a sun is not transmitted: that
+of the subsurface is from *subsurf_disort_settings*.
 )",
       .author    = {"Richard Larsson"},
       .out       = {"spectral_flux_components_profile"},

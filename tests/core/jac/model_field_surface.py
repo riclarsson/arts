@@ -139,10 +139,12 @@ ws.surf_field[pyarts.arts.SurfaceKey.t] = pyarts.arts.SurfaceModelField(
 
 check("Blackbody", [pyarts.arts.SurfaceKey.t])
 
-# %% Also the refractive index of the reflecting surface, by spectral_radSurfaceReflectance
+# %% Also the refractive index of the reflecting surface, by spectral_radSurfaceScatteringSpecular
 
-ws.spectral_rad_surf_agendaSet(option="SurfaceReflectance")
-ws.spectral_surf_refl_agendaSet(option="FlatRealFresnel")
+ws.surf_models = pyarts.arts.MapOfSurfaceScatteringModel()
+ws.surf_models.add("ground", pyarts.arts.FresnelSurfaceScatterer("scalar refractive index"))
+ws.surf_field["ground"] = 1.0
+ws.spectral_rad_surf_agendaSet(option="SurfaceScatteringModelSpecularOnly")
 ws.surf_field[nkey] = pyarts.arts.SurfaceModelField(
     inputs=[xkey], model=model_of(lambda x: 1.5 + 2 * x, lambda x: 2 + 0 * x)
 )

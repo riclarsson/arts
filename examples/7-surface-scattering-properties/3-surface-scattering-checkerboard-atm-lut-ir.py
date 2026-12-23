@@ -15,7 +15,7 @@ it is absorbed on the way up while the air itself glows into the path; the
 diffuse sky coming back down is still reflected at the surface over the same
 coarse quadrature hemisphere.  The LambertianSurfaceScatterer carries the
 emissivity implicitly: its reflectivity r(f) fixes emissivity(f) = 1 - r(f),
-and the SurfaceScatteringModelDiffuseOnly surface agenda adds each channel's
+and the SurfaceScatteringModelNoDirect surface agenda adds each channel's
 thermal emission term together with the reflected sky.  With no sun in the
 game there is no direct beam to count separately, and the incoming and
 observer agendas are the plain Emission options -- clearsky emission along the
@@ -270,7 +270,7 @@ def build_workspace():
     # The diffuse-only option integrates the sky over the quadrature hemisphere
     # and adds each channel's thermal emission (emissivity * blackbody at the
     # local surface temperature); with no sun there is no direct part to chain.
-    ws.spectral_rad_surf_agendaSet(option="SurfaceScatteringModelDiffuseOnly")
+    ws.spectral_rad_surf_agendaSet(option="SurfaceScatteringModelNoDirect")
     ws.spectral_rad_obs_agendaSet(option="PathAndRadiance")
 
     return ws

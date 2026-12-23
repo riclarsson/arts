@@ -253,8 +253,8 @@ as well.
 
 The ``SurfaceScatteringModel`` options chain the ``spectral_radSurfaceScattering``
 methods and require *surf_models* plus *spectral_rad_incoming_agenda* and
-*spectral_rad_closed_surf_agenda*.  The non-``Direct`` methods additionally
-require the quadrature grids *zen_grid*, *az_grid*, *zen_grid_weights* and
+*spectral_rad_closed_surf_agenda*.  *spectral_radSurfaceScatteringDiffuse* additionally
+requires the quadrature grids *zen_grid*, *az_grid*, *zen_grid_weights* and
 *az_grid_weights*; the ``Direct`` methods require *suns* and
 *ray_path_obs_agenda*.  ``SurfaceScatteringModel`` chains both: the
 non-``Direct`` methods run with ``exclude_suns = 1``, so quadrature or mirror
@@ -265,21 +265,19 @@ the ``Direct`` methods.  Hand-written chains must set ``exclude_suns`` themselve
       .input        = {"freq_grid", "jac_targets", "ray_point", "surf_field", "subsurf_field"},
       .enum_options = {"Blackbody",
                        "Transmission",
-                       "SurfaceReflectance",
                        "SurfaceScatteringModel",
-                       "SurfaceScatteringModelDiffuseOnly",
-                       "SurfaceScatteringModelDirectOnly"},
+                       "SurfaceScatteringModelNoDirect",
+                       "SurfaceScatteringModelDirectOnly",
+                       "SurfaceScatteringModelSpecularOnly"},
       .enum_desc =
           {R"--(Blackbody emission at the surface temperature, see *spectral_radSurfaceBlackbody*.)--",
            R"--(A unit background without Jacobian, for transmission calculations, see *spectral_radDefaultTransmission*.)--",
-           R"--(Emission and reflection at the surface, see *spectral_radSurfaceReflectance*.)--",
            R"--(Surface emission plus diffuse and specular surface scattering of both the quadrature-grid and the sun-beam incoming
 radiance, chaining *spectral_radSurfaceScatteringInit*, *spectral_radSurfaceScatteringDiffuse*,
 *spectral_radSurfaceScatteringSpecular*, *spectral_radSurfaceScatteringDiffuseDirect* and
 *spectral_radSurfaceScatteringSpecularDirect*.  Requires *surf_models*, *spectral_rad_incoming_agenda*
 and *spectral_rad_closed_surf_agenda*, the quadrature grids *zen_grid*, *az_grid*, *zen_grid_weights*
-and *az_grid_weights*, and *suns* with *ray_path_obs_agenda*.  If a sun falls inside the quadrature
-grids its direct beam is counted twice.)--",
+and *az_grid_weights*, and *suns* with *ray_path_obs_agenda*.)--",
            R"--(Surface emission plus diffuse and specular surface scattering of the quadrature-grid incoming radiance, chaining
 *spectral_radSurfaceScatteringInit*, *spectral_radSurfaceScatteringDiffuse* and
 *spectral_radSurfaceScatteringSpecular*.  Requires *surf_models*, *spectral_rad_incoming_agenda* and
@@ -288,7 +286,11 @@ grids its direct beam is counted twice.)--",
            R"--(Surface emission plus diffuse and specular surface scattering of the sun beams, chaining
 *spectral_radSurfaceScatteringInit*, *spectral_radSurfaceScatteringDiffuseDirect* and
 *spectral_radSurfaceScatteringSpecularDirect*.  Requires *surf_models*, *spectral_rad_incoming_agenda*,
-*spectral_rad_closed_surf_agenda*, *suns* and *ray_path_obs_agenda*.)--"},
+*spectral_rad_closed_surf_agenda*, *suns* and *ray_path_obs_agenda*.)--",
+           R"--(Surface emission plus reflection by a surface that reflects as a mirror, chaining *spectral_radSurfaceScatteringInit*
+and *spectral_radSurfaceScatteringSpecular*.  Requires *surf_models*, *spectral_rad_incoming_agenda* and
+*spectral_rad_closed_surf_agenda*, but no quadrature grids.  A sun is seen in the mirror if *spectral_rad_incoming_agenda*
+has it in the background.  A surface with a diffuse part is an error.)--"},
       .enum_default   = "Blackbody",
       .named_operator = "SpectralRadianceSurfaceAgendaOp"};
 
@@ -393,19 +395,6 @@ when it is empty, *measurement_jac* is empty.  Both target sets are read-only.
       // Returning an empty *measurement_jac* when *jac_targets* is empty is the point
       // of this agenda, so its outputs have no shape to verify
       .output_constraints = false,
-  };
-
-  wsa_data["spectral_surf_refl_agenda"] = {
-      .desc         = R"--(An agenda to compute the surface reflectance.
-)--",
-      .output       = {"spectral_surf_refl", "spectral_surf_refl_jac"},
-      .input        = {"freq_grid", "surf_field", "ray_point", "jac_targets"},
-      .enum_options = {"FlatScalar", "FlatRealFresnel", "Tessem", "Telsem"},
-      .enum_desc =
-          {R"--(A flat surface that reflects all polarizations alike, see *spectral_surf_reflFlatScalar*.)--",
-           R"--(A flat surface with the Fresnel reflectance of a real refractive index, see *spectral_surf_reflFlatRealFresnel*.)--",
-           R"--(Specular ocean reflectance from TESSEM2, see *spectral_surf_reflTessem*.)--",
-           R"--(Specular land reflectance from the TELSEM2 atlas, see *spectral_surf_reflTelsem*.)--"},
   };
 
   wsa_data["disort_settings_agenda"] = {.desc           = R"--(An agenda for setting up Disort.

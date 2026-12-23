@@ -6,7 +6,9 @@
 #include <surf_spectral_field.h>
 #include <xml_io_stream.h>
 
+#include <optional>
 #include <span>
+#include <string>
 
 #include "surface_parameter.h"
 #include "surface_scattering_properties.h"
@@ -44,11 +46,10 @@ namespace surface_scattering {
 
 /** Fresnel (specular) surface scattering model.
  *
- * Shares fresnel_reflectance with the workspace method
- * spectral_surf_reflFlatRealFresnel.  The real and the imaginary part of the
- * refractive index of the surface are properties of the spectral surface field
- * or of the surface field, see ModelParameter.  The refractive index of the
- * medium the radiation propagates in, n1, is a number (default 1.0).
+ * The real and the imaginary part of the refractive index of the surface are
+ * properties of the spectral surface field or of the surface field, see
+ * ModelParameter.  The refractive index n1 of the medium that the radiation
+ * propagates in is that of the ray at the surface, unless the model has one.
  *
  *   BRDF_specular       = fresnel_reflectance(n1, n2, incidence angle), between the bases of the rays
  *   emissivity_specular = I4 - BRDF_specular
@@ -63,29 +64,36 @@ struct FresnelSurfaceScatterer {
   /// the properties are computed).
   String refractive_index{};
 
-  /// Refractive index of medium 1 (the medium the radiation propagates in).
-  /// Must be > 0.
-  Numeric n1{1.0};
+  /// Refractive index of medium 1 (the medium the radiation propagates in),
+  /// which must be > 0, or nothing for that of the ray at the surface.
+  std::optional<Numeric> n1{};
 
   /// Name of the imaginary part of the refractive index of the surface, or
   /// empty for a surface that does not absorb.
   String refractive_index_imag{};
 
   FresnelSurfaceScatterer() = default;
-  explicit FresnelSurfaceScatterer(String refractive_index_, Numeric n1_ = 1.0, String refractive_index_imag_ = {});
+  explicit FresnelSurfaceScatterer(String                 refractive_index_,
+                                   std::optional<Numeric> n1_                    = std::nullopt,
+                                   String                 refractive_index_imag_ = {});
 
   FresnelSurfaceScatterer(const FresnelSurfaceScatterer&)                = default;
   FresnelSurfaceScatterer(FresnelSurfaceScatterer&&) noexcept            = default;
   FresnelSurfaceScatterer& operator=(const FresnelSurfaceScatterer&)     = default;
   FresnelSurfaceScatterer& operator=(FresnelSurfaceScatterer&&) noexcept = default;
 
-  void check_n1() const;
+  /// The refractive index of medium 1 for a ray in a medium with the index n_above.  Throws if it is not positive.
+  [[nodiscard]] Numeric incident_index(Numeric n_above) const;
+
+  /// What the reflection changes with, besides the angles to the normal
+  [[nodiscard]] SurfaceDependence dependence(const SurfaceSpectralField& surf_spectral_field) const;
 
   [[nodiscard]] SurfaceScatteringModelProperties get_surface_scattering_model_properties(
       const SurfacePoint&                  surf_point,
       const SurfaceSpectralField&          surf_spectral_field,
       Numeric                              lat,
       Numeric                              lon,
+      Numeric                              n_above,
       const AscendingGrid&                 f_grid,
       const Vector&                        za_inc_grid,
       const Vector&                        aa_inc_grid,
@@ -111,8 +119,14 @@ template <> struct std::formatter<surface_scattering::FresnelSurfaceScatterer> {
   template <class FmtContext>
   FmtContext::iterator format(const surface_scattering::FresnelSurfaceScatterer& v, FmtContext& ctx) const {
     if (tags.names) { return tags.format(ctx, "FresnelSurfaceScatterer"sv); }
-    return tags.format(
-        ctx, "FresnelSurfaceScatterer"sv, ": "sv, v.n1, ", "sv, v.refractive_index, ", "sv, v.refractive_index_imag);
+    return tags.format(ctx,
+                       "FresnelSurfaceScatterer"sv,
+                       ": "sv,
+                       v.n1 ? std::format("{}", *v.n1) : "n of the ray"s,
+                       ", "sv,
+                       v.refractive_index,
+                       ", "sv,
+                       v.refractive_index_imag);
   }
 };
 

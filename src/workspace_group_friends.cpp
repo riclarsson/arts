@@ -599,7 +599,7 @@ Such as a temperature that a surface energy balance gives from properties of the
 Only the field evaluates it, as the model reads the data of its inputs from the field.
 If asked for, the model gives the Jacobians of its values by the stored values of its inputs
 in the same call, one matrix per input, so that a retrieval of the inputs includes their effect through
-this data, see *spectral_radSurfaceBlackbody* and *spectral_radSurfaceReflectance*.
+this data, see *spectral_radSurfaceBlackbody* and *spectral_radSurfaceScatteringSpecular*.
 )--",
   };
 

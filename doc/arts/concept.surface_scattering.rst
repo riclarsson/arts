@@ -83,8 +83,9 @@ Cox-Munk (diffuse)
 Fresnel (specular)
   Specular reflection from a medium of refractive index :math:`n_2(\nu)`, which
   is complex if the medium absorbs,
-  under an incident medium of index :math:`n_1`, computed from the Fresnel
-  amplitude reflectances :math:`R_v, R_h` at the incidence angle:
+  under an incident medium of index :math:`n_1`, that of the air at the surface,
+  computed from the Fresnel amplitude reflectances :math:`R_v, R_h` at the
+  incidence angle:
 
   .. math::
 
@@ -92,8 +93,7 @@ Fresnel (specular)
     \qquad
     \boldsymbol{\varepsilon}_\text{specular} = \mathbf{I}_4 - \mathbf{M}(R_v, R_h)
 
-  This is the polarimetric Fresnel reflectance Mueller matrix (the same tensor
-  as in :meth:`~pyarts3.workspace.Workspace.spectral_surf_reflFlatRealFresnel`).
+  The amplitudes and the Mueller matrix are in :ref:`Sec Polarization reflection`.
 
 Flat scalar (specular)
   Angle-independent power reflectance :math:`R(\nu) \in [0, 1]`, the same for
@@ -106,8 +106,7 @@ Flat scalar (specular)
     \boldsymbol{\varepsilon}_\text{specular} = \mathbf{I}_4 - \mathbf{BRDF}_\text{specular}
 
   This is an isotropic mirror, see
-  :ref:`Sec Polarization reflectance without phase` (the same matrix as in
-  :meth:`~pyarts3.workspace.Workspace.spectral_surf_reflFlatScalar`).
+  :ref:`Sec Polarization reflectance without phase`.
 
 Empirical (specular)
   TESSEM for the ocean and TELSEM for land give the emissivities :math:`e_v` and
@@ -120,10 +119,6 @@ Empirical (specular)
     \mathbf{BRDF}_\text{specular} = \mathbf{M}(1-e_v, 1-e_h),
     \qquad
     \boldsymbol{\varepsilon}_\text{specular} = \mathbf{I}_4 - \mathbf{BRDF}_\text{specular}
-
-  These are the matrices of
-  :meth:`~pyarts3.workspace.Workspace.spectral_surf_reflTessem` and
-  :meth:`~pyarts3.workspace.Workspace.spectral_surf_reflTelsem`.
 
 Each model fills only the tensor pair of its own family — a diffuse model
 leaves the specular pair empty and vice versa — so a Lambertian and a specular

@@ -49,7 +49,7 @@ class model_surface {
   [[nodiscard]] surface_scattering::HorizontalSurface into(const ConstVectorView& mu_out) const {
     Vector mu{mu_out};
     stdr::transform(mu, mu.begin(), [](const Numeric x) { return std::abs(x); });
-    return {models, field, spectral_field, 0.0, 0.0, mu};
+    return {models, field, spectral_field, 0.0, 0.0, 1.0, mu};
   }
 
   //! The diffuse reflection of the intensity per steradian

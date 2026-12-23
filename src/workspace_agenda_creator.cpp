@@ -163,9 +163,8 @@ Agenda get_spectral_rad_surf_agenda(const std::string_view option) {
 
   using enum spectral_rad_surf_agendaPredefined;
   switch (to<spectral_rad_surf_agendaPredefined>(option)) {
-    case Blackbody:          agenda.add("spectral_radSurfaceBlackbody"); break;
-    case Transmission:       agenda.add("spectral_radDefaultTransmission"); break;
-    case SurfaceReflectance: agenda.add("spectral_radSurfaceReflectance"); break;
+    case Blackbody:    agenda.add("spectral_radSurfaceBlackbody"); break;
+    case Transmission: agenda.add("spectral_radDefaultTransmission"); break;
     case SurfaceScatteringModel:
       agenda.add("spectral_radSurfaceScatteringInit");
       agenda.add("spectral_radSurfaceScatteringDiffuse", SetWsv("exclude_suns", Index{1}));
@@ -175,7 +174,7 @@ Agenda get_spectral_rad_surf_agenda(const std::string_view option) {
       agenda.add("spectral_radSurfaceScatteringDiffuseDirect", SetWsv("include_emission", Index{0}));
       agenda.add("spectral_radSurfaceScatteringSpecularDirect", SetWsv("include_emission", Index{0}));
       break;
-    case SurfaceScatteringModelDiffuseOnly:
+    case SurfaceScatteringModelNoDirect:
       agenda.add("spectral_radSurfaceScatteringInit");
       agenda.add("spectral_radSurfaceScatteringDiffuse");
       agenda.add("spectral_radSurfaceScatteringSpecular");
@@ -184,6 +183,12 @@ Agenda get_spectral_rad_surf_agenda(const std::string_view option) {
       agenda.add("spectral_radSurfaceScatteringInit");
       agenda.add("spectral_radSurfaceScatteringDiffuseDirect");
       agenda.add("spectral_radSurfaceScatteringSpecularDirect");
+      break;
+    case SurfaceScatteringModelSpecularOnly:
+      agenda.add("spectral_radSurfaceScatteringInit");
+      // No sun is excluded, so that none are needed
+      agenda.add(
+          "spectral_radSurfaceScatteringSpecular", SetWsv("suns", ArrayOfSun{}), SetWsv("specular_only", Index{1}));
       break;
   }
 
@@ -236,20 +241,6 @@ Agenda get_measurement_inversion_agenda(const std::string_view option) {
     case LowMemoryRayPaths:       add("RayPaths", "Low Memory"s); break;
     case HighPerformanceRayPaths: add("RayPaths", "High Performance"s); break;
     case IndexedRayPaths:         add("RayPaths", "Indexed"s); break;
-  }
-
-  return std::move(agenda).finalize(true);
-}
-
-Agenda get_spectral_surf_refl_agenda(const std::string_view option) {
-  AgendaCreator agenda("spectral_surf_refl_agenda");
-
-  using enum spectral_surf_refl_agendaPredefined;
-  switch (to<spectral_surf_refl_agendaPredefined>(option)) {
-    case FlatScalar:      agenda.add("spectral_surf_reflFlatScalar"); break;
-    case FlatRealFresnel: agenda.add("spectral_surf_reflFlatRealFresnel"); break;
-    case Tessem:          agenda.add("spectral_surf_reflTessem"); break;
-    case Telsem:          agenda.add("spectral_surf_reflTelsem"); break;
   }
 
   return std::move(agenda).finalize(true);

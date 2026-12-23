@@ -204,22 +204,30 @@ for weighting in ("Average", "Maximum"):
 # %% 2. The Fresnel reflectance of a surface seen from a denser medium, with a critical angle of 48.6 degrees
 
 ws.surf_field["h"] = 0.0
+ws.surf_field["glass"] = 1.0
+ws.surf_models = arts.MapOfSurfaceScatteringModel()
+ws.surf_models.add("glass", arts.FresnelSurfaceScatterer("scalar refractive index"))
+ws.spectral_rad_surf_agendaSet(option="SurfaceScatteringModelSpecularOnly")
 ws.ray_point.pos = [0.0, 0.0, 0.0]
 ws.ray_point.nreal = 2.0
 
 for za in (0.0, 30.0, 48.0, 49.0, 70.0):
     ws.ray_point.los = [za, 0.0]
 
-    def reflectance(index):
+    def reflected(index):
         ws.surf_field["scalar refractive index"] = index
         ws.jac_targetsInit()
         ws.jac_targetsAddSurface(target="scalar refractive index")
         ws.jac_targetsFinalize()
-        ws.spectral_surf_reflFlatRealFresnel()
-        return np.array(ws.spectral_surf_refl)[0], np.array(ws.spectral_surf_refl_jac)[0, 0]
+        ws.spectral_rad_surf_agendaExecute()
+        return np.array(ws.spectral_rad), np.array(ws.spectral_rad_jac)[:, 0]
 
-    reference = (reflectance(1.5 + 1e-6)[0] - reflectance(1.5 - 1e-6)[0]) / 2e-6
-    np.testing.assert_allclose(reflectance(1.5)[1], reference, atol=1e-6 * np.abs(reference).max(), err_msg=f"{za} deg")
+    rad, jac = reflected(1.5)
+    reference = (reflected(1.5 + 1e-6)[0] - reflected(1.5 - 1e-6)[0]) / 2e-6
+    np.testing.assert_allclose(jac, reference, rtol=0, atol=1e-6 * rad.max(), err_msg=f"{za} deg")
+
+    # Beyond the critical angle nothing is emitted, whatever the index
+    assert (np.abs(jac).max() > 0.01 * rad.max()) == (za < 48.6), f"The index of the medium above matters at {za} deg"
 
 # %% 3. The retrieval of a reflectivity spectrum
 
@@ -233,12 +241,13 @@ def spectrum(values):
         grids=[bands, [0.0], [0.0]])
 
 
+ws.suns = []  # The spectrum of the sun of part 1 is on another frequency grid
 ws.freq_grid = np.linspace(21e9, 199e9, 10)
 ws.surf_field["t"] = 285.0
 ws.surf_field["grass"] = 1.0
 ws.surf_models = arts.MapOfSurfaceScatteringModel()
 ws.surf_models.add("grass", arts.LambertianSurfaceScatterer("grass reflectivity"))
-ws.spectral_rad_surf_agendaSet(option="SurfaceScatteringModelDiffuseOnly")
+ws.spectral_rad_surf_agendaSet(option="SurfaceScatteringModelNoDirect")
 ws.spectral_rad_transform_op = "Tb"
 ws.measurement_sensorsSimple(pos=[300e3, 0.0, 0.0], los=[180.0, 0.0])
 

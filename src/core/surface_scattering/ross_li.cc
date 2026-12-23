@@ -67,11 +67,17 @@ std::array<Numeric, 4> RossLiBRDF::derivatives(const Numeric mu_out, const Numer
   return {1.0, k.volumetric, k.geometric, volumetric * k.dvolumetric};
 }
 
+SurfaceDependence RossLiSurfaceScatterer::dependence(const SurfaceSpectralField& surf_spectral_field) const {
+  return {.frequency = in_spectral_field({isotropic, volumetric, geometric, hotspot_angle}, surf_spectral_field),
+          .azimuth   = true};
+}
+
 SurfaceScatteringModelProperties RossLiSurfaceScatterer::get_surface_scattering_model_properties(
-    const SurfacePoint&                  surf_point,
-    const SurfaceSpectralField&          surf_spectral_field,
-    const Numeric                        lat,
-    const Numeric                        lon,
+    const SurfacePoint&         surf_point,
+    const SurfaceSpectralField& surf_spectral_field,
+    const Numeric               lat,
+    const Numeric               lon,
+    const Numeric /*n_above*/,
     const AscendingGrid&                 f_grid,
     const Vector&                        za_inc_grid,
     const Vector&                        aa_inc_grid,
