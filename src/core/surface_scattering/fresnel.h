@@ -85,6 +85,9 @@ struct FresnelSurfaceScatterer {
   /// The refractive index of medium 1 for a ray in a medium with the index n_above.  Throws if it is not positive.
   [[nodiscard]] Numeric incident_index(Numeric n_above) const;
 
+  /// The names of the surface properties that the model reads
+  [[nodiscard]] std::vector<String> parameters() const;
+
   /// What the reflection changes with, besides the angles to the normal
   [[nodiscard]] SurfaceDependence dependence(const SurfaceSpectralField& surf_spectral_field) const;
 

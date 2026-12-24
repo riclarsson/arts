@@ -95,9 +95,14 @@ std::array<Muelmat, 3> CoxMunkBRDF::derivatives(const Numeric mu_out,
           by_index({0.0, 1.0})};
 }
 
+std::vector<String> CoxMunkSurfaceScatterer::parameters() const {
+  std::vector<String> out{wind_speed, refractive_index};
+  if (not refractive_index_imag.empty()) out.push_back(refractive_index_imag);
+  return out;
+}
+
 SurfaceDependence CoxMunkSurfaceScatterer::dependence(const SurfaceSpectralField& surf_spectral_field) const {
-  return {.frequency = in_spectral_field({wind_speed, refractive_index, refractive_index_imag}, surf_spectral_field),
-          .azimuth   = true};
+  return {.frequency = in_spectral_field(parameters(), surf_spectral_field), .azimuth = true};
 }
 
 SurfaceScatteringModelProperties CoxMunkSurfaceScatterer::get_surface_scattering_model_properties(
@@ -112,14 +117,12 @@ SurfaceScatteringModelProperties CoxMunkSurfaceScatterer::get_surface_scattering
     const Vector&                        za_scat_grid,
     const Vector&                        aa_scat_grid,
     const std::vector<SurfaceParameter>& derivatives) const {
-  std::vector<String> names{wind_speed, refractive_index};
-  if (not refractive_index_imag.empty()) names.push_back(refractive_index_imag);
-  const auto          parameters = model_parameters(names, surf_point, surf_spectral_field, f_grid, lat, lon);
-  const ComplexVector n          = complex_refractive_index(std::span{parameters}.subspan(1));
+  const auto          p = model_parameters(parameters(), surf_point, surf_spectral_field, f_grid, lat, lon);
+  const ComplexVector n = complex_refractive_index(std::span{p}.subspan(1));
 
   std::vector<CoxMunkBRDF> brdf(f_grid.size());
   for (Size iv = 0; iv < brdf.size(); iv++) {
-    brdf[iv] = {.wind_speed = parameters[0].values[iv], .refractive_index = n[iv], .shadowing = shadowing};
+    brdf[iv] = {.wind_speed = p[0].values[iv], .refractive_index = n[iv], .shadowing = shadowing};
     brdf[iv].check();
   }
 
@@ -131,7 +134,7 @@ SurfaceScatteringModelProperties CoxMunkSurfaceScatterer::get_surface_scattering
              return brdf[iv].derivatives(mu_out, mu_in, azimuth)[ip];
            },
        .polarized = true},
-      parameters,
+      p,
       derivatives,
       surf_point,
       za_inc_grid,

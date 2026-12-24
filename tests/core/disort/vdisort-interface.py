@@ -208,7 +208,7 @@ def test_depolarizing_surface_catalogue_combinations():
         order = np.argsort(viewing_angle)
         angle = viewing_angle[order]
 
-        for name in surfaces:
+        for name in DEPOLARIZING:
             line = pure_intensity.plot(angle, pure[name][order, 0], "o-", label=name)[0]
             color = line.get_color()
             mixed_intensity.plot(

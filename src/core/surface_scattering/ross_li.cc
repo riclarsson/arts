@@ -67,9 +67,12 @@ std::array<Numeric, 4> RossLiBRDF::derivatives(const Numeric mu_out, const Numer
   return {1.0, k.volumetric, k.geometric, volumetric * k.dvolumetric};
 }
 
+std::vector<String> RossLiSurfaceScatterer::parameters() const {
+  return {isotropic, volumetric, geometric, hotspot_angle};
+}
+
 SurfaceDependence RossLiSurfaceScatterer::dependence(const SurfaceSpectralField& surf_spectral_field) const {
-  return {.frequency = in_spectral_field({isotropic, volumetric, geometric, hotspot_angle}, surf_spectral_field),
-          .azimuth   = true};
+  return {.frequency = in_spectral_field(parameters(), surf_spectral_field), .azimuth = true};
 }
 
 SurfaceScatteringModelProperties RossLiSurfaceScatterer::get_surface_scattering_model_properties(
@@ -84,15 +87,14 @@ SurfaceScatteringModelProperties RossLiSurfaceScatterer::get_surface_scattering_
     const Vector&                        za_scat_grid,
     const Vector&                        aa_scat_grid,
     const std::vector<SurfaceParameter>& derivatives) const {
-  const auto parameters = model_parameters(
-      {isotropic, volumetric, geometric, hotspot_angle}, surf_point, surf_spectral_field, f_grid, lat, lon);
+  const auto p = model_parameters(parameters(), surf_point, surf_spectral_field, f_grid, lat, lon);
 
   std::vector<RossLiBRDF> brdf(f_grid.size());
   for (Size iv = 0; iv < brdf.size(); iv++) {
-    brdf[iv] = {.isotropic     = parameters[0].values[iv],
-                .volumetric    = parameters[1].values[iv],
-                .geometric     = parameters[2].values[iv],
-                .hotspot_angle = parameters[3].values[iv]};
+    brdf[iv] = {.isotropic     = p[0].values[iv],
+                .volumetric    = p[1].values[iv],
+                .geometric     = p[2].values[iv],
+                .hotspot_angle = p[3].values[iv]};
     brdf[iv].check();
   }
 
@@ -104,7 +106,7 @@ SurfaceScatteringModelProperties RossLiSurfaceScatterer::get_surface_scattering_
                                  [&](Size iv, Size ip, Numeric mu_out, Numeric mu_in, Numeric azimuth) {
                                    return depolarizing(brdf[iv].derivatives(mu_out, mu_in, azimuth)[ip]);
                                  }},
-                            parameters,
+                            p,
                             derivatives,
                             surf_point,
                             za_inc_grid,

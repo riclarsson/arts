@@ -774,6 +774,9 @@ For more information, see :doc:`user.subsurf_field`.
       .desc =
           R"--(A Map of surface scattering models.
 
+It is empty by default, and a surface without models does not scatter in the multiple
+scattering solvers, such as *disort_spectral_rad_fieldFromAgenda*.
+
 The weight of a model is its surface mask, the property of *surf_field* with the same
 name as the model.
 
@@ -784,7 +787,8 @@ that use the models has the derivatives by these properties.  It also has those 
 surface masks if the models are averaged.  The change of the surface normal with the
 elevation is not part of the Jacobian.
 )--",
-      .type = "MapOfSurfaceScatteringModel",
+      .type          = "MapOfSurfaceScatteringModel",
+      .default_value = "MapOfSurfaceScatteringModel()",
   };
 
   //! Operators

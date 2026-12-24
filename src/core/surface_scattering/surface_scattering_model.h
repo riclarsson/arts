@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <format>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -93,6 +94,9 @@ struct MapOfSurfaceScatteringModel {
       const Vector&                                            za_scat_grid,
       const Vector&                                            aa_scat_grid,
       const std::vector<surface_scattering::SurfaceParameter>& derivatives = {}) const;
+
+  /// The names of the surface properties that the models read, all models included
+  [[nodiscard]] std::set<String> parameters() const;
 
   /// What the reflection by the models with a weight at the point changes with, besides the angles to the normal
   [[nodiscard]] surface_scattering::SurfaceDependence dependence(const SurfacePoint&         surf_point,

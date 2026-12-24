@@ -52,9 +52,8 @@ sun = pyarts.arts.GriddedField2.fromxml(sunfile)
 
 ws.surf_field["t"] = surf_temperature
 ws.surf_field["reflectivity"] = surf_reflectivity
-ws.surf_models = pyarts.arts.MapOfSurfaceScatteringModel()
-ws.surf_models.add(
-    "ground", pyarts.arts.LambertianSurfaceScatterer("reflectivity")
+ws.surf_models["ground"] = pyarts.arts.LambertianSurfaceScatterer(
+    "reflectivity"
 )
 
 ws.sunFromGrid(
@@ -73,10 +72,7 @@ ws.ray_pathGeometricDownlooking(
     max_stepsize=max_level_step,
 )
 
-ws.disort_settings_agendaSetup(
-    sun_setting="Sun",
-    surf_setting="ThermalSurfaceScatteringModel",
-)
+ws.disort_settings_agendaSetup(sun_setting="Sun")
 
 ws.spectral_flux_components_profileDisortFromAgenda()
 

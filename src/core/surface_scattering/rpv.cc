@@ -59,8 +59,10 @@ std::array<Numeric, 4> RPVBRDF::derivatives(const Numeric mu_out, const Numeric 
           -rho0 * minnaert * x.phase / (1.0 + x.distance)};
 }
 
+std::vector<String> RPVSurfaceScatterer::parameters() const { return {rho0, kappa, asymmetry, hotspot}; }
+
 SurfaceDependence RPVSurfaceScatterer::dependence(const SurfaceSpectralField& surf_spectral_field) const {
-  return {.frequency = in_spectral_field({rho0, kappa, asymmetry, hotspot}, surf_spectral_field), .azimuth = true};
+  return {.frequency = in_spectral_field(parameters(), surf_spectral_field), .azimuth = true};
 }
 
 SurfaceScatteringModelProperties RPVSurfaceScatterer::get_surface_scattering_model_properties(
@@ -75,15 +77,12 @@ SurfaceScatteringModelProperties RPVSurfaceScatterer::get_surface_scattering_mod
     const Vector&                        za_scat_grid,
     const Vector&                        aa_scat_grid,
     const std::vector<SurfaceParameter>& derivatives) const {
-  const auto parameters =
-      model_parameters({rho0, kappa, asymmetry, hotspot}, surf_point, surf_spectral_field, f_grid, lat, lon);
+  const auto p = model_parameters(parameters(), surf_point, surf_spectral_field, f_grid, lat, lon);
 
   std::vector<RPVBRDF> brdf(f_grid.size());
   for (Size iv = 0; iv < brdf.size(); iv++) {
-    brdf[iv] = {.rho0      = parameters[0].values[iv],
-                .kappa     = parameters[1].values[iv],
-                .asymmetry = parameters[2].values[iv],
-                .hotspot   = parameters[3].values[iv]};
+    brdf[iv] = {
+        .rho0 = p[0].values[iv], .kappa = p[1].values[iv], .asymmetry = p[2].values[iv], .hotspot = p[3].values[iv]};
     brdf[iv].check();
   }
 
@@ -95,7 +94,7 @@ SurfaceScatteringModelProperties RPVSurfaceScatterer::get_surface_scattering_mod
                                  [&](Size iv, Size ip, Numeric mu_out, Numeric mu_in, Numeric azimuth) {
                                    return depolarizing(brdf[iv].derivatives(mu_out, mu_in, azimuth)[ip]);
                                  }},
-                            parameters,
+                            p,
                             derivatives,
                             surf_point,
                             za_inc_grid,

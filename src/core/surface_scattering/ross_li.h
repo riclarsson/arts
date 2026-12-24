@@ -49,6 +49,9 @@ struct RossLiSurfaceScatterer {
   String geometric;
   String hotspot_angle;
 
+  /// The names of the surface properties that the model reads
+  [[nodiscard]] std::vector<String> parameters() const;
+
   /// What the reflection changes with, besides the angles to the normal
   [[nodiscard]] SurfaceDependence dependence(const SurfaceSpectralField& surf_spectral_field) const;
 

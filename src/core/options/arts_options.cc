@@ -312,8 +312,7 @@ dielectric factor, and :math:`\beta` is the native return.
           R"(For surface boundary settings with *disort_settings_agendaSetup* and *vdisort_settings_agendaSetup*.
 )",
       .values_and_desc = {Value{"None", "No surface emission or scattering"},
-                          Value{"Thermal", "Thermal emission, no scattering"},
-                          Value{"ThermalSurfaceScatteringModel", "Thermal emission, scattering by *surf_models*"},
+                          Value{"Thermal", "Thermal emission, scattering by *surf_models*"},
                           Value{"SurfaceScatteringModel", "No surface emission, scattering by *surf_models*"}},
   });
 

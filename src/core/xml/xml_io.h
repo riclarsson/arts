@@ -17,6 +17,7 @@
 #include <time_report.h>
 
 #include <type_traits>
+#include <variant>
 
 #include "xml_io_base.h"
 
@@ -63,6 +64,30 @@ template <arts_xml_ioable T> String xml_read_from_file(const String& filename, T
   return xml_file;
 } catch (const std::exception& e) {
   throw std::runtime_error(arts::format("Cannot read file: \"{}\":\n{}", filename, e.what()));
+}
+
+/** Reads an XML file with data of any of the types of the variant, which are tried in order
+ *
+ *  Throws if the file has none of them, with what each of the types reports.
+ *
+ *  @param filename XML filename
+ *  @param x        The data, of the first type that the file can be read as
+ */
+template <arts_xml_ioable... Ts> void xml_read_from_file_any(const String& filename, std::variant<Ts...>& x) {
+  std::string reports;
+
+  const auto read_as = [&]<typename T>(T data) {
+    try {
+      xml_read_from_file(filename, data);
+      x.template emplace<T>(std::move(data));
+      return true;
+    } catch (const std::exception& e) {
+      reports += arts::format("\n{} reports:\n{}\n", xml_io_stream<T>::type_name, e.what());
+      return false;
+    }
+  };
+
+  if (not(read_as(Ts{}) or ...)) arts::user_error("Could not read valid data from file: {}\n{}", filename, reports);
 }
 
 //! Extends data from XML file

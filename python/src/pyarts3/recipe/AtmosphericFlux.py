@@ -77,9 +77,8 @@ class AtmosphericFlux:
 
         self.ws.surf_fieldPlanet(option="Earth")
         self.ws.surf_field["t"] = surf_temperature
-        self.ws.surf_models = pyarts.arts.MapOfSurfaceScatteringModel()
-        self.ws.surf_models.add(
-            "ground", pyarts.arts.LambertianSurfaceScatterer("reflectivity")
+        self.ws.surf_models["ground"] = pyarts.arts.LambertianSurfaceScatterer(
+            "reflectivity"
         )
         self.ws.abs_bandsSelectFrequencyByLine(fmin=40e9)
 
@@ -187,7 +186,7 @@ class AtmosphericFlux:
             layer_emission_setting="LinearInTau",
             scat_setting="None",
             space_setting="CosmicMicrowaveBackgroundRadiation",
-            surf_setting="ThermalSurfaceScatteringModel",
+            surf_setting="Thermal",
             sun_setting="None",
         )
         self.ws.spectral_flux_components_profileDisortFromAgenda()

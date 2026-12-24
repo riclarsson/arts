@@ -510,6 +510,11 @@ void vdisort_settingsSurfaceScatteringModel(VDisortSettings&                   v
                                             const Index&                       azimuth_quadrature_points) try {
   ARTS_TIME_REPORT
 
+  if (surf_models.models.empty()) {
+    vdisort_settingsNoSurfaceScattering(vdisort_settings);
+    return;
+  }
+
   const Vector mu = upward_streams(vdisort_settings);
   const Index  nv = vdisort_settings.frequency_count();
 
@@ -933,11 +938,6 @@ Use "ScatteringSpecies" or "None".
       agenda.add("vdisort_settingsNoSurfaceScattering");
       break;
     case Thermal:
-      agenda.add("ray_pointLowestFromPath");
-      agenda.add("vdisort_settingsSurfaceEmissionByTemperature");
-      agenda.add("vdisort_settingsNoSurfaceScattering");
-      break;
-    case ThermalSurfaceScatteringModel:
       agenda.add("ray_pointLowestFromPath");
       agenda.add("vdisort_settingsSurfaceEmissionByTemperature");
       agenda.add("vdisort_settingsSurfaceScatteringModel");

@@ -64,10 +64,12 @@ std::array<Numeric, 3> HapkeBRDF::derivatives(const Numeric mu_out, const Numeri
                      single_scat_albedo * x.h_in * x.h_out * dlogh_dgamma * dgamma)};
 }
 
+std::vector<String> HapkeSurfaceScatterer::parameters() const {
+  return {opposition_amplitude, opposition_width, single_scat_albedo};
+}
+
 SurfaceDependence HapkeSurfaceScatterer::dependence(const SurfaceSpectralField& surf_spectral_field) const {
-  return {
-      .frequency = in_spectral_field({opposition_amplitude, opposition_width, single_scat_albedo}, surf_spectral_field),
-      .azimuth   = true};
+  return {.frequency = in_spectral_field(parameters(), surf_spectral_field), .azimuth = true};
 }
 
 SurfaceScatteringModelProperties HapkeSurfaceScatterer::get_surface_scattering_model_properties(
@@ -82,14 +84,13 @@ SurfaceScatteringModelProperties HapkeSurfaceScatterer::get_surface_scattering_m
     const Vector&                        za_scat_grid,
     const Vector&                        aa_scat_grid,
     const std::vector<SurfaceParameter>& derivatives) const {
-  const auto parameters = model_parameters(
-      {opposition_amplitude, opposition_width, single_scat_albedo}, surf_point, surf_spectral_field, f_grid, lat, lon);
+  const auto p = model_parameters(parameters(), surf_point, surf_spectral_field, f_grid, lat, lon);
 
   std::vector<HapkeBRDF> brdf(f_grid.size());
   for (Size iv = 0; iv < brdf.size(); iv++) {
-    brdf[iv] = {.opposition_amplitude = parameters[0].values[iv],
-                .opposition_width     = parameters[1].values[iv],
-                .single_scat_albedo   = parameters[2].values[iv]};
+    brdf[iv] = {.opposition_amplitude = p[0].values[iv],
+                .opposition_width     = p[1].values[iv],
+                .single_scat_albedo   = p[2].values[iv]};
     brdf[iv].check();
   }
 
@@ -101,7 +102,7 @@ SurfaceScatteringModelProperties HapkeSurfaceScatterer::get_surface_scattering_m
                                  [&](Size iv, Size ip, Numeric mu_out, Numeric mu_in, Numeric azimuth) {
                                    return depolarizing(brdf[iv].derivatives(mu_out, mu_in, azimuth)[ip]);
                                  }},
-                            parameters,
+                            p,
                             derivatives,
                             surf_point,
                             za_inc_grid,

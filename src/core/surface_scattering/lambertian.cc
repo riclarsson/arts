@@ -8,8 +8,10 @@ namespace surface_scattering {
 
 LambertianSurfaceScatterer::LambertianSurfaceScatterer(String reflectivity_) : reflectivity(std::move(reflectivity_)) {}
 
+std::vector<String> LambertianSurfaceScatterer::parameters() const { return {reflectivity}; }
+
 SurfaceDependence LambertianSurfaceScatterer::dependence(const SurfaceSpectralField& surf_spectral_field) const {
-  return {.frequency = in_spectral_field({reflectivity}, surf_spectral_field), .azimuth = false};
+  return {.frequency = in_spectral_field(parameters(), surf_spectral_field), .azimuth = false};
 }
 
 SurfaceScatteringModelProperties LambertianSurfaceScatterer::get_surface_scattering_model_properties(
@@ -42,7 +44,8 @@ SurfaceScatteringModelProperties LambertianSurfaceScatterer::get_surface_scatter
     return out;
   };
 
-  const ModelParameter parameter(reflectivity, surf_point, surf_spectral_field, f_grid, lat, lon);
+  const ModelParameter parameter =
+      model_parameters(parameters(), surf_point, surf_spectral_field, f_grid, lat, lon).front();
 
   SurfaceScatteringModelProperties out = properties(reflectivities(parameter), 1.0);
   out.derivatives.resize(derivatives.size());

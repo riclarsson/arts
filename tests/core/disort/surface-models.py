@@ -182,8 +182,8 @@ with tempfile.TemporaryDirectory() as path:
 
 # %% 2. The upward radiance at 9 km
 
-ws.disort_settings_agendaSetup(surf_setting="ThermalSurfaceScatteringModel")
-ws.vdisort_settings_agendaSetup(surf_setting="ThermalSurfaceScatteringModel")
+ws.disort_settings_agendaSetup()
+ws.vdisort_settings_agendaSetup()
 
 ws.ray_path_obs_agendaSetGeometric()
 ws.spectral_rad_obs_agendaSet(option="PathAndRadiance")

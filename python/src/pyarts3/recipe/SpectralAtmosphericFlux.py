@@ -76,9 +76,8 @@ class SpectralAtmosphericFlux:
 
         self.ws.surf_fieldPlanet(option="Earth")
         self.ws.surf_field["t"] = surf_temperature
-        self.ws.surf_models = pyarts.arts.MapOfSurfaceScatteringModel()
-        self.ws.surf_models.add(
-            "ground", pyarts.arts.LambertianSurfaceScatterer("reflectivity")
+        self.ws.surf_models["ground"] = pyarts.arts.LambertianSurfaceScatterer(
+            "reflectivity"
         )
         self.ws.abs_bandsSelectFrequencyByLine(fmin=40e9)
 

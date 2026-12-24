@@ -10,6 +10,8 @@
 #include <cmath>
 #include <functional>
 #include <optional>
+#include <variant>
+#include <vector>
 
 #include "rtepack.h"
 
@@ -123,6 +125,69 @@ void add_surface_radiation(StokvecVector&                                       
   }
 }
 }  // namespace
+
+void surf_fieldRead(SurfaceField&                      surf_field,
+                    SurfaceSpectralField&              surf_spectral_field,
+                    const MapOfSurfaceScatteringModel& surf_models,
+                    const String&                      basename) {
+  ARTS_TIME_REPORT
+
+  const String        base = complete_basename(basename);
+  std::vector<String> missing;
+  bool                any_file = false;
+
+  const auto has_file = [&](String& filename, const String& name) {
+    filename         = arts::format("{}{}.xml", base, name);
+    const bool found = find_xml_file_existence(filename);
+    if (not found) missing.push_back(filename);
+    any_file = any_file or found;
+    return found;
+  };
+
+  String filename;
+
+  // The temperature and the elevation do not depend on frequency
+  for (const SurfaceKey key : enumtyps::SurfaceKeyTypes) {
+    if (not has_file(filename, arts::format("{}", key))) continue;
+
+    std::variant<Numeric, GeodeticField2, IrregularSphericalData2, SurfaceData> data;
+    xml_read_from_file_any(filename, data);
+    std::visit([&](auto& x) { surf_field[key] = std::move(x); }, data);
+  }
+
+  for (const String& name : surf_models.parameters()) {
+    if (not has_file(filename, name)) continue;
+
+    std::variant<Numeric,
+                 GeodeticField2,
+                 IrregularSphericalData2,
+                 SurfaceData,
+                 SpectralGeodeticField3,
+                 IrregularSpectralSphericalData2,
+                 SurfaceSpectralData>
+        data;
+    xml_read_from_file_any(filename, data);
+
+    // A model finds a parameter in only one of the fields, so the other one must not keep an earlier value
+    const SurfacePropertyTag         grey{name};
+    const SurfaceSpectralPropertyTag spectral{name};
+    std::visit(
+        [&]<typename T>(T& x) {
+          if constexpr (std::same_as<T, SpectralGeodeticField3> or std::same_as<T, IrregularSpectralSphericalData2> or
+                        std::same_as<T, SurfaceSpectralData>) {
+            surf_spectral_field[spectral] = std::move(x);
+            surf_field.props.erase(grey);
+          } else {
+            surf_field[grey] = std::move(x);
+            surf_spectral_field.props.erase(spectral);
+          }
+        },
+        data);
+  }
+
+  if (not any_file)
+    arts::user_error("There are no surface files for the basename \"{}\", none of:\n{:n}", basename, missing);
+}
 
 void spectral_radSurfaceDepolarization(StokvecVector&              spectral_rad,
                                        StokvecMatrix&              spectral_rad_jac,

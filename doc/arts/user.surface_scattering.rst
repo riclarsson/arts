@@ -118,7 +118,7 @@ A property lives in one of the two surface fields, under a name of your choice:
   same at all frequencies.
 
 A model looks its name up in both fields.  It is an error if neither field has
-the property, or if both have it.  The data types of the fields, their
+the property, or if both have it, and the error lists all such properties.  The data types of the fields, their
 interpolation, and their extrapolation are described in :doc:`user.surf_field`.
 
 The properties are evaluated at the surface hit point for every frequency of the
@@ -154,6 +154,39 @@ Building models and registering them
 The map behaves like a :class:`dict`: ``ws.surf_models["land"]``,
 ``ws.surf_models["land"] = …``, ``"land" in ws.surf_models``,
 ``len(…)``, and iteration over ``(name, model)`` pairs all work.
+
+Reading the properties from files
+*********************************
+
+:meth:`~pyarts3.workspace.Workspace.surf_fieldRead` reads the properties that the
+models name, and the temperature and the elevation of the surface, from ARTS XML
+files:
+
+.. code-block:: python
+
+  ws.surf_models["ocean"] = arts.CoxMunkSurfaceScatterer("wind speed", "refractive index")
+
+  ws.surf_fieldPlanet(option="Earth")
+  ws.surf_fieldRead(basename="my/surface/")
+  ws.surf_field["wind speed"] = 7.0  # Instead of that of the file
+
+Here it looks for ``t.xml``, ``h.xml``, ``wind speed.xml`` and
+``refractive index.xml`` in ``my/surface/``.
+
+- **The models come first.**  They tell which files to read.
+- **The data tells the field.**  Data with a frequency grid, and
+  :class:`~pyarts3.arts.SurfaceSpectralData`, are for ``surf_spectral_field``.  A
+  number, data on a latitude and longitude grid, and
+  :class:`~pyarts3.arts.SurfaceData` are for ``surf_field``.
+- **The last statement decides.**  A file replaces what either field has of that
+  name, and what is set afterwards replaces the file.
+- **Nothing is made up.**  A property without a file is left as it is.  If it is
+  not set in another way, the calculation stops with an error.  It is also an error
+  if none of the files exist.
+- **Extrapolation is as when the data is set by hand**, see :doc:`user.surf_field`.
+  A file with a :class:`~pyarts3.arts.SurfaceData` or a
+  :class:`~pyarts3.arts.SurfaceSpectralData` has settings of its own.
+- **Masks are not read.**  Set them as below.
 
 Surface masks and weighting
 ***************************
@@ -356,18 +389,24 @@ The models below DISORT and VDISORT
 ***********************************
 
 The multiple scattering solvers use the same models, masks, and properties as
-their lower boundary.  Select them by name when setting up the solver:
+their lower boundary.  There is nothing to select: set up the surface, and the
+solvers use it.
 
 .. code-block:: python
 
-  ws.vdisort_settings_agendaSetup(surf_setting="ThermalSurfaceScatteringModel")
-  ws.vdisort_spectral_rad_fieldProfile()
+  ws.surf_models["ground"] = arts.LambertianSurfaceScatterer("albedo")
+  ws.surf_field["albedo"] = 0.3
 
-  ws.disort_settings_agendaSetup(surf_setting="ThermalSurfaceScatteringModel")
+  ws.disort_settings_agendaSetup()
   ws.disort_spectral_rad_fieldProfile()
 
-``ThermalSurfaceScatteringModel`` also sets the emission by the surface
-temperature, and ``SurfaceScatteringModel`` does not.  In an agenda of your own,
+  ws.vdisort_settings_agendaSetup()
+  ws.vdisort_spectral_rad_fieldProfile()
+
+A surface without models, which is the default, does not scatter.  It emits as a
+blackbody of the surface temperature, and with models it emits what they do not
+reflect.  The setting ``surf_setting="SurfaceScatteringModel"`` leaves out the
+emission, and ``surf_setting="None"`` the whole surface.  In an agenda of your own,
 call ``vdisort_settingsSurfaceScatteringModel`` or
 ``disort_settingsSurfaceScatteringModel`` after the sun is set.
 
@@ -380,8 +419,8 @@ call ``vdisort_settingsSurfaceScatteringModel`` or
 - **No mirror below a sun.**  The solvers cannot represent the mirror image of
   the sun's beam.  It is an error to combine a specular model with a sun above
   the horizon.  Diffuse models reflect the sun.
-- **A model needs a weight.**  It is an error if no model has a weight at the
-  position.
+- **A model needs a weight.**  It is an error if there are models but none has a
+  weight at the position.
 - **Set the number of Fourier modes.**  Reflection that depends on the azimuth
   needs a ``fourier_mode_dimension`` above 1, and more modes the narrower the
   glint or the hot spot is.  The gin ``azimuth_quadrature_points`` sets how

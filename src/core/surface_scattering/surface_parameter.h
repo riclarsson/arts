@@ -31,25 +31,25 @@ struct ModelParameter {
 
   /// The parameter at each frequency
   Vector values;
-
-  /** Throws if neither of the fields has the property, or if both do
-   *
-   *  @param name                Name of the property
-   *  @param surf_point          The surface at the position, for the properties of surf_field
-   *  @param surf_spectral_field The spectral surface field
-   *  @param f_grid              Frequencies [Hz]
-   *  @param lat                 Latitude [deg]
-   *  @param lon                 Longitude [deg]
-   */
-  ModelParameter(const String&               name,
-                 const SurfacePoint&         surf_point,
-                 const SurfaceSpectralField& surf_spectral_field,
-                 const AscendingGrid&        f_grid,
-                 Numeric                     lat,
-                 Numeric                     lon);
 };
 
-/// The parameters of the given names, see ModelParameter
+/** Throws unless each of the parameters is in exactly one of the two surface fields
+ *
+ *  The error lists all that are not, and what the fields have.
+ */
+void check_parameters(const std::vector<String>&  names,
+                      const SurfacePoint&         surf_point,
+                      const SurfaceSpectralField& surf_spectral_field);
+
+/** The parameters of the given names, in the same order, see ModelParameter and check_parameters
+ *
+ *  @param names               Names of the properties
+ *  @param surf_point          The surface at the position, for the properties of surf_field
+ *  @param surf_spectral_field The spectral surface field
+ *  @param f_grid              Frequencies [Hz]
+ *  @param lat                 Latitude [deg]
+ *  @param lon                 Longitude [deg]
+ */
 [[nodiscard]] std::vector<ModelParameter> model_parameters(const std::vector<String>&  names,
                                                            const SurfacePoint&         surf_point,
                                                            const SurfaceSpectralField& surf_spectral_field,

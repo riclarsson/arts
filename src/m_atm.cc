@@ -10,7 +10,6 @@
 #include <zconf.h>
 
 #include <stdexcept>
-#include <tuple>
 #include <unordered_map>
 #include <variant>
 
@@ -90,28 +89,6 @@ void atm_fieldSetData(AtmField                           &atm_field,
 }
 
 namespace {
-template <Size I = 0, typename... T, Size N = sizeof...(T)>
-std::variant<T...> xml_read_from_file_variant(const std::variant<T...> &_, const String &filename) requires(N != 0) {
-  using myT = typename std::tuple_element<I, std::tuple<T...>>::type;
-
-  std::string error{};
-  try {
-    try {
-      myT x{};
-      xml_read_from_file(filename, x);
-      return x;
-    } catch (std::exception &e) {
-      error = arts::format("Group {} reports:\n{}", xml_io_stream<myT>::type_name, e.what());
-    }
-
-    if constexpr (I + 1 < N) { return xml_read_from_file_variant<I + 1, T...>(_, filename); }
-
-    throw std::runtime_error(arts::format("Could not read valid data from file: {}\nTried all groups in {}",
-                                          filename,
-                                          xml_io_stream<std::variant<T...>>::type_name));
-  } catch (std::exception &e) { arts::user_error("{}\n\n{}", e.what(), error); }
-}
-
 template <typename T> void append_data(
     AtmField                           &atm_field,
     const String                       &basename,
@@ -141,7 +118,7 @@ template <typename T> void append_data(
           const bool has = atm_field.contains(key);
           if (not has and not ignore_missing) goto error;
         } catch (...) {
-          x.data         = xml_read_from_file_variant(x.data, filename);
+          xml_read_from_file_any(filename, x.data);
           atm_field[key] = x;
         }
       } else if (static_cast<bool>(missing_is_zero)) {

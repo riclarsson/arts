@@ -6,38 +6,36 @@
 
 namespace surface_scattering {
 
-ModelParameter::ModelParameter(const String&               name,
-                               const SurfacePoint&         surf_point,
-                               const SurfaceSpectralField& surf_spectral_field,
-                               const AscendingGrid&        f_grid,
-                               const Numeric               lat,
-                               const Numeric               lon) {
-  const SurfacePropertyTag         grey{name};
-  const SurfaceSpectralPropertyTag spectral{name};
+void check_parameters(const std::vector<String>&  names,
+                      const SurfacePoint&         surf_point,
+                      const SurfaceSpectralField& surf_spectral_field) {
+  std::vector<String> in_neither, in_both;
+  for (const String& name : names) {
+    const bool in_field          = surf_point.contains(SurfacePropertyTag{name});
+    const bool in_spectral_field = surf_spectral_field.contains(SurfaceSpectralPropertyTag{name});
+    if (in_field != in_spectral_field) continue;
 
-  const bool in_field          = surf_point.contains(grey);
-  const bool in_spectral_field = surf_spectral_field.contains(spectral);
-
-  if (in_field == in_spectral_field)
-    arts::user_error(
-        R"(The parameter "{}" of a surface scattering model is {}.
-
-It must be in one of the two: in surf_spectral_field if it depends on frequency, and otherwise in surf_field.
-
-The properties at the position from surf_field: {:B,}
-The properties of surf_spectral_field:         {:B,})",
-        name,
-        in_field ? "both in surf_field and in surf_spectral_field" : "neither in surf_field nor in surf_spectral_field",
-        surf_point.keys(),
-        surf_spectral_field.keys());
-
-  if (in_spectral_field) {
-    key    = spectral;
-    values = surf_spectral_field[spectral].at(f_grid, lat, lon);
-  } else {
-    key    = SurfaceKeyVal{grey};
-    values = Vector(f_grid.size(), surf_point[grey]);
+    std::vector<String>& wrong = in_field ? in_both : in_neither;
+    if (stdr::find(wrong, name) == wrong.end()) wrong.push_back(name);
   }
+
+  if (in_neither.empty() and in_both.empty()) return;
+
+  std::string wrong;
+  if (not in_neither.empty()) wrong += arts::format("Missing in both fields: {:B,}\n", in_neither);
+  if (not in_both.empty()) wrong += arts::format("Set in both fields:     {:B,}\n", in_both);
+
+  arts::user_error(
+      R"(Each parameter of a surface scattering model must be in one of the two surface fields.
+
+It must be in surf_spectral_field if it depends on frequency, and otherwise in surf_field.
+
+{}
+surf_field has here:     {:B,}
+surf_spectral_field has: {:B,})",
+      wrong,
+      surf_point.keys(),
+      surf_spectral_field.keys());
 }
 
 std::vector<ModelParameter> model_parameters(const std::vector<String>&  names,
@@ -46,9 +44,19 @@ std::vector<ModelParameter> model_parameters(const std::vector<String>&  names,
                                              const AscendingGrid&        f_grid,
                                              const Numeric               lat,
                                              const Numeric               lon) {
+  check_parameters(names, surf_point, surf_spectral_field);
+
   std::vector<ModelParameter> out;
   out.reserve(names.size());
-  for (const String& name : names) out.emplace_back(name, surf_point, surf_spectral_field, f_grid, lat, lon);
+  for (const String& name : names) {
+    const SurfacePropertyTag         grey{name};
+    const SurfaceSpectralPropertyTag spectral{name};
+
+    if (surf_spectral_field.contains(spectral))
+      out.push_back({.key = spectral, .values = surf_spectral_field[spectral].at(f_grid, lat, lon)});
+    else
+      out.push_back({.key = SurfaceKeyVal{grey}, .values = Vector(f_grid.size(), surf_point[grey])});
+  }
   return out;
 }
 

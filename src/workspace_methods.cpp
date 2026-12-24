@@ -1835,6 +1835,34 @@ See *PlanetOrMoonType* for valid ``option``.
       .gin_desc  = {R"--(Choice of planet or moon)--", "Surface elevation over the full field"},
   };
 
+  wsm_data["surf_fieldRead"] = {
+      .desc =
+          R"--(Reads the surface properties that the surface scattering models need from files.
+
+It reads the temperature, the elevation, and every property that a model of
+*surf_models* names, from one file each.  The files are ``basename`` followed by
+``t.xml``, ``h.xml``, and the names of the properties, such as ``wind speed.xml``.
+
+The type of the data in a file tells which field it is for:
+
+- *SpectralGeodeticField3*, ``IrregularSpectralSphericalData2``, and *SurfaceSpectralData*
+  depend on frequency and are for *surf_spectral_field*.
+- *Numeric*, *GeodeticField2*, ``IrregularSphericalData2``, and *SurfaceData* are for *surf_field*.
+
+What is read replaces what the fields have of that name.  What has no file is left
+as it is, and it is an error if there is no file at all.
+
+The masks of the models are not read.
+)--",
+      .author    = {"Richard Larsson"},
+      .out       = {"surf_field", "surf_spectral_field"},
+      .in        = {"surf_field", "surf_spectral_field", "surf_models"},
+      .gin       = {"basename"},
+      .gin_type  = {"String"},
+      .gin_value = {std::nullopt},
+      .gin_desc  = {"The base name of the files"},
+  };
+
   wsm_data["surf_fieldEarth"] = {
       .desc      = R"--(Earth reference ellipsoids.
 
@@ -7188,7 +7216,8 @@ must include moments through degree
 The models are those of the ``spectral_radSurfaceScattering`` methods, such as
 *spectral_radSurfaceScatteringDiffuse*, with the same surface masks and the same
 properties of *surf_field* and *surf_spectral_field*.  They are evaluated at the
-position of *ray_point* as horizontal ground.
+position of *ray_point* as horizontal ground.  Without models the surface does not
+scatter.
 
 A specular model is a mirror.  The sun's beam cannot be reflected by a mirror (its
 mirror image is an upward beam), so a sun above the horizon and a specular model

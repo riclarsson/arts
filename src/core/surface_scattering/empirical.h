@@ -56,6 +56,9 @@ struct TessemSurfaceScatterer {
   /// Network of the vertical emissivity
   TessemNN netv;
 
+  /// The names of the surface properties that the model reads
+  [[nodiscard]] std::vector<String> parameters() const;
+
   /// What the reflection changes with, besides the angles to the normal
   [[nodiscard]] SurfaceDependence dependence(const SurfaceSpectralField& surf_spectral_field) const;
 
@@ -80,6 +83,9 @@ struct TelsemSurfaceScatterer {
 
   /// Largest distance to the nearest atlas cell [deg], or negative to demand the cell itself
   Numeric max_distance{-1.0};
+
+  /// The names of the surface properties that the model reads
+  [[nodiscard]] std::vector<String> parameters() const;
 
   /// What the reflection changes with, besides the angles to the normal
   [[nodiscard]] SurfaceDependence dependence(const SurfaceSpectralField& surf_spectral_field) const;

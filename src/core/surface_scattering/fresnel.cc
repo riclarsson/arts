@@ -64,9 +64,14 @@ FresnelSurfaceScatterer::FresnelSurfaceScatterer(String                 refracti
   std::ignore = incident_index(1.0);
 }
 
+std::vector<String> FresnelSurfaceScatterer::parameters() const {
+  std::vector<String> out{refractive_index};
+  if (not refractive_index_imag.empty()) out.push_back(refractive_index_imag);
+  return out;
+}
+
 SurfaceDependence FresnelSurfaceScatterer::dependence(const SurfaceSpectralField& surf_spectral_field) const {
-  return {.frequency = in_spectral_field({refractive_index, refractive_index_imag}, surf_spectral_field),
-          .azimuth   = false};
+  return {.frequency = in_spectral_field(parameters(), surf_spectral_field), .azimuth = false};
 }
 
 SurfaceScatteringModelProperties FresnelSurfaceScatterer::get_surface_scattering_model_properties(
@@ -83,9 +88,7 @@ SurfaceScatteringModelProperties FresnelSurfaceScatterer::get_surface_scattering
     const std::vector<SurfaceParameter>& derivatives) const {
   const Numeric n_in = incident_index(n_above);
 
-  std::vector<String> names{refractive_index};
-  if (not refractive_index_imag.empty()) names.push_back(refractive_index_imag);
-  const auto          parts = model_parameters(names, surf_point, surf_spectral_field, f_grid, lat, lon);
+  const auto          parts = model_parameters(parameters(), surf_point, surf_spectral_field, f_grid, lat, lon);
   const ComplexVector n2    = complex_refractive_index(parts);
 
   const auto reflectance = [&](const Numeric angle) {

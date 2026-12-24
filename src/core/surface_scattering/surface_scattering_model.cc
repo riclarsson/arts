@@ -120,6 +120,13 @@ Vector MapOfSurfaceScatteringModel::weighting(const SurfacePoint& surf_point) co
   arts::user_error("Invalid weighting option");
 }
 
+std::set<String> MapOfSurfaceScatteringModel::parameters() const {
+  std::set<String> out;
+  for (const auto& model : models | stdv::values)
+    out.insert_range(std::visit([](const auto& m) { return m.parameters(); }, model));
+  return out;
+}
+
 surface_scattering::SurfaceDependence MapOfSurfaceScatteringModel::dependence(
     const SurfacePoint& surf_point, const SurfaceSpectralField& surf_spectral_field) const {
   surface_scattering::SurfaceDependence out;
@@ -189,15 +196,26 @@ MapOfSurfaceScatteringModel::get_surface_scattering_model_properties(
   //Now we have to sum if we have more than one model, but we have to weight the models according to the weights
   //A model without weight may not be defined here, such as one of land over the ocean, and is left out
   const Matrix dweights = weighting_derivatives(weights, surf_point, derivatives);
+  const auto   is_used  = [&](const Index i) {
+    return weights[i] != 0.0 or stdr::any_of(StridedConstVectorView{dweights[joker, i]}, Cmp::ne(0.0));
+  };
+
+  // For all the models at once, so that the error is complete
+  std::vector<String> names;
+  for (Index i = 0; const auto& model : models | stdv::values) {
+    if (is_used(i++)) names.append_range(std::visit([](const auto& m) { return m.parameters(); }, model));
+  }
+  surface_scattering::check_parameters(names, surf_point, surf_spectral_field);
 
   surface_scattering::SurfaceScatteringModelProperties bsp;
   bsp.derivatives.resize(derivatives.size());
   for (Index i = 0; const auto& model : models | stdv::values) {
+    const bool                   used    = is_used(i);
     const Numeric                weight  = weights[i];
     const StridedConstVectorView dweight = dweights[joker, i];
     i++;
 
-    if (weight == 0.0 and stdr::all_of(dweight, Cmp::eq(0.0))) continue;
+    if (not used) continue;
 
     surface_scattering::SurfaceScatteringModelProperties model_props = std::visit(visitor, model);
 

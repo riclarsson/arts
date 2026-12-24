@@ -134,12 +134,13 @@ String Data::data_type() const {
 
 [[nodiscard]] std::vector<SurfaceKeyVal> Point::keys() const {
   std::vector<SurfaceKeyVal> out;
-  out.reserve(enumtyps::SurfaceKeyTypes.size());
+  out.reserve(size());
   for (auto key : enumtyps::SurfaceKeyTypes) out.emplace_back(key);
+  for (const auto &key : prop | stdv::keys) out.emplace_back(key);
   return out;
 }
 
-[[nodiscard]] Index Point::size() const { return nother(); }
+[[nodiscard]] Index Point::size() const { return nother() + static_cast<Index>(prop.size()); }
 
 Numeric &Point::operator[](const SurfaceKeyVal &x) {
   return std::visit([this](auto &key) -> Numeric & { return const_cast<Point *>(this)->operator[](key); }, x);

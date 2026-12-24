@@ -92,8 +92,11 @@ The struct supports ``operator+=`` (accumulating across models) and
 ``operator*=`` (applying the blend weight).
 
 A model holds no data that could be retrieved, only the names of the surface
-properties that it reads.  ``ModelParameter`` looks a name up in the two surface
-fields and gives the values on ``f_grid`` and the key of the property.
+properties that it reads, and its member ``parameters`` lists them.
+``model_parameters`` looks these names up in the two surface fields and gives the
+values on ``f_grid`` and the keys of the properties.  ``surf_fieldRead`` and the error
+for missing properties use the same list, so a name that is left out of it is
+neither read nor reported.
 
 ``derivatives`` lists the surface properties to differentiate by.  The member
 ``derivatives`` of the result has one ``SurfaceScatteringModelProperties`` for each
@@ -112,7 +115,7 @@ alone.  ``SpecularReflection`` has both for the ray that a mirror reflects into
 a direction, and ``mirror_los`` is where that ray comes from.  The specular BRDF
 is that of this pair of directions, for all incoming directions of the grid.
 
-A second member, ``dependence``, tells whether the reflection changes with
+Another member, ``dependence``, tells whether the reflection changes with
 frequency and with the azimuth between the rays.  The solvers compute the
 reflection at all frequencies and at many azimuths, and leave out what would only
 repeat the same numbers.  A model that says it does not depend on something that
@@ -149,8 +152,8 @@ Adding a new scattering model
 
 1. Write the struct under ``src/core/surface_scattering/`` with the members
    above, returning the tensor pair of your family at the requested shapes.
-   Hold the names of the surface properties that it reads as ``String`` members
-   and evaluate them as ``ModelParameter``.  A specular model only has to give
+   Hold the names of the surface properties that it reads as ``String`` members,
+   list them in ``parameters``, and get their values from ``model_parameters``.  A specular model only has to give
    its reflectance in the plane of incidence, and the derivatives of that, as a
    function of the incidence angle.  ``specular_properties`` turns them to the
    polarization of the rays and makes the emissivity complementary.  A diffuse

@@ -42,10 +42,10 @@ Workspace methods
   radiation.  VDISORT's azimuth grid is the propagation azimuth too.
 * **The sun.**  The settings' solar zenith and azimuth angles are those of
   the line of sight toward the sun.
-* **Surface reflection.**  ``disort_settingsSurfaceScatteringModel`` and
-  ``vdisort_settingsSurfaceScatteringModel`` set the surface to that of
-  :attr:`~pyarts3.workspace.Workspace.surf_models`, which are the surface models
-  of all of ARTS.  See :ref:`Sec Surface scattering models in the solvers`.
+* **Surface reflection.**  The surface of the solvers is that of
+  :attr:`~pyarts3.workspace.Workspace.surf_models`, the surface models of all of
+  ARTS.  It does not scatter if there are none, which is the default.  See
+  :ref:`Sec Surface scattering models in the solvers`.
 * **Set the sun before the surface.**  The settings store the surface's
   reflection between the streams, and its reflection of the sun's beam at the
   sun's zenith angle.  A solver with a beam refuses a surface computed for

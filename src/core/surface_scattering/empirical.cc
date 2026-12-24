@@ -23,11 +23,15 @@ SpecularReflectance tessem_reflectance(const TessemNN&                      neth
                                        const Numeric                        angle,
                                        const SurfacePoint&                  surf_point,
                                        const std::vector<SurfaceParameter>& derivatives) {
-  if (std::isnan(surf_point.temperature)) arts::user_error("TESSEM requires surface temperature");
-  if (not surf_point.contains(tessem_wind_speed))
-    arts::user_error(R"(TESSEM requires the surface property "wind speed" [m/s])");
-  if (not surf_point.contains(tessem_salinity))
-    arts::user_error(R"(TESSEM requires the surface property "salinity" [kg/kg])");
+  if (std::isnan(surf_point.temperature) or not surf_point.contains(tessem_wind_speed) or
+      not surf_point.contains(tessem_salinity))
+    arts::user_error(
+        R"(TESSEM requires the surface temperature [K], "wind speed" [m/s], and "salinity" [kg/kg] in surf_field.
+
+The temperature:     {}
+surf_field has here: {:B,})",
+        surf_point.temperature,
+        surf_point.keys());
 
   const auto at = [&](const SurfacePoint& point) {
     MuelmatVector R(f_grid.size());
@@ -70,6 +74,10 @@ Muelmat telsem_reflectance(const TelsemAtlas& atlas,
   return complement(ev, eh);
 }
 
+std::vector<String> TessemSurfaceScatterer::parameters() const {
+  return {tessem_wind_speed.name, tessem_salinity.name};
+}
+
 SurfaceDependence TessemSurfaceScatterer::dependence(const SurfaceSpectralField& /*surf_spectral_field*/) const {
   return {.frequency = true, .azimuth = false};
 }
@@ -94,6 +102,8 @@ SurfaceScatteringModelProperties TessemSurfaceScatterer::get_surface_scattering_
       za_scat_grid,
       aa_scat_grid);
 }
+
+std::vector<String> TelsemSurfaceScatterer::parameters() const { return {}; }
 
 SurfaceDependence TelsemSurfaceScatterer::dependence(const SurfaceSpectralField& /*surf_spectral_field*/) const {
   return {.frequency = true, .azimuth = false};

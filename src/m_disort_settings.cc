@@ -605,6 +605,11 @@ void disort_settingsSurfaceScatteringModel(DisortSettings&                    di
                                            const Index&                       azimuth_quadrature_points) try {
   ARTS_TIME_REPORT
 
+  if (surf_models.models.empty()) {
+    disort_settingsNoSurfaceScattering(disort_settings);
+    return;
+  }
+
   const Vector mu = upward_streams(disort_settings);
   const Index  nv = disort_settings.frequency_count();
 
@@ -881,11 +886,6 @@ Agenda disort_settings_agendaSetup(const settings_agenda_setup_layer_emission_ty
       agenda.add("disort_settingsNoSurfaceScattering");
       break;
     case Thermal:
-      agenda.add("ray_pointLowestFromPath");
-      agenda.add("disort_settingsSurfaceEmissionByTemperature");
-      agenda.add("disort_settingsNoSurfaceScattering");
-      break;
-    case ThermalSurfaceScatteringModel:
       agenda.add("ray_pointLowestFromPath");
       agenda.add("disort_settingsSurfaceEmissionByTemperature");
       agenda.add("disort_settingsSurfaceScatteringModel");
