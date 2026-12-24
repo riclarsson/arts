@@ -706,6 +706,24 @@ Both the data and the grid may be named.  The grids are not sorted.
       .invariant_printables = {"{}.shape()", "{}.data.shape()"},
   };
 
+  wsg_data["MuelmatVector"] = {
+      .file     = "rtepack.h",
+      .desc     = R"(A vector of *Muelmat*.
+
+The python mapping allows treating this as a 3-dimensional :class:`~numpy.ndarray` with size 4x4 as rows and columns.
+)",
+      .dim_size = {"{}.size()"},
+  };
+
+  wsg_data["MuelmatMatrix"] = {
+      .file     = "rtepack.h",
+      .desc     = R"(A matrix of *Muelmat*.
+
+The python mapping allows treating this as a 4-dimensional :class:`~numpy.ndarray` with size 4x4 as rows and columns.
+)",
+      .dim_size = {"{}.nrows()", "{}.ncols()"},
+  };
+
   wsg_data["MuelmatTensor3"] = {
       .file     = "rtepack.h",
       .desc     = R"(A *Tensor3* of *Muelmat*.
