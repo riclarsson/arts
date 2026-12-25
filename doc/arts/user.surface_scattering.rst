@@ -126,6 +126,44 @@ simulation ``freq_grid``, so the frequencies of the data need not be those of th
 simulation.  Reflectivities must be in [0, 1], and refractive indices and ``n1``
 must be positive.  Anything else is an error.
 
+Adding a model with its values
+******************************
+
+One call adds a model and the values of its parameters:
+
+.. code-block:: python
+
+  ws.surf_fieldPlanet(option="Earth")
+
+  ws.surf_modelsAddLambertian(name="ground", reflectivity=0.3)
+  ws.surf_modelsAddCoxMunk(name="ocean", wind_speed=7.0, refractive_index=5.0, refractive_index_imag=2.7)
+
+These methods add a model in this way:
+:meth:`~pyarts3.workspace.Workspace.surf_modelsAddLambertian`,
+:meth:`~pyarts3.workspace.Workspace.surf_modelsAddFlatScalar`,
+:meth:`~pyarts3.workspace.Workspace.surf_modelsAddFresnel`,
+:meth:`~pyarts3.workspace.Workspace.surf_modelsAddCoxMunk`,
+:meth:`~pyarts3.workspace.Workspace.surf_modelsAddHapke`,
+:meth:`~pyarts3.workspace.Workspace.surf_modelsAddRPV`, and
+:meth:`~pyarts3.workspace.Workspace.surf_modelsAddRossLi`.
+
+- **The values.**  A number and a :class:`~pyarts3.arts.GeodeticField2` go to
+  ``surf_field``, and a :class:`~pyarts3.arts.SpectralGeodeticField3` goes to
+  ``surf_spectral_field``.  All parameters have to be given.
+- **The names.**  A property is named by the model and the parameter, with spaces,
+  such as ``"ocean wind speed"``.  Use this name to change it or to retrieve it:
+
+  .. code-block:: python
+
+    ws.surf_field["ocean wind speed"] = 9.0
+    ws.jac_targetsAddSurface(target="ocean wind speed", d=0.1)
+
+- **Again.**  A second call with the same ``name`` replaces the model and the values.
+- **The planet comes first.**  The methods that initialize ``surf_field`` remove its
+  properties.
+
+Everything else, such as two models that share a property, is set up in the steps below.
+
 Building models and registering them
 ************************************
 
@@ -394,8 +432,7 @@ solvers use it.
 
 .. code-block:: python
 
-  ws.surf_models["ground"] = arts.LambertianSurfaceScatterer("albedo")
-  ws.surf_field["albedo"] = 0.3
+  ws.surf_modelsAddLambertian(name="ground", reflectivity=0.3)
 
   ws.disort_settings_agendaSetup()
   ws.disort_spectral_rad_fieldProfile()

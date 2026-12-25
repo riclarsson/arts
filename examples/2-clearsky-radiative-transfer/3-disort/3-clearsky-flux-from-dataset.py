@@ -51,10 +51,7 @@ ws.surf_fieldPlanet(option=planet)
 sun = pyarts.arts.GriddedField2.fromxml(sunfile)
 
 ws.surf_field["t"] = surf_temperature
-ws.surf_field["reflectivity"] = surf_reflectivity
-ws.surf_models["ground"] = pyarts.arts.LambertianSurfaceScatterer(
-    "reflectivity"
-)
+ws.surf_modelsAddLambertian(name="ground", reflectivity=surf_reflectivity)
 
 ws.sunFromGrid(
     sun_spectrum_raw=sun,

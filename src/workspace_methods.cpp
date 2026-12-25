@@ -1835,6 +1835,101 @@ See *PlanetOrMoonType* for valid ``option``.
       .gin_desc  = {R"--(Choice of planet or moon)--", "Surface elevation over the full field"},
   };
 
+  /* A method that adds a surface scattering model together with the values of its parameters, which all have to be given */
+  const auto surf_model_method = [](const std::string&                                      what,
+                                    const std::string&                                      model,
+                                    const std::vector<std::pair<std::string, std::string>>& parameters,
+                                    const std::string&                                      note = "") {
+    WorkspaceMethodInternalRecord r{
+        .desc      = arts::format(R"--(Adds {} to *surf_models*, and its parameters to the surface fields.
+
+The model is a :class:`~pyarts3.arts.{}`.{}
+
+Each parameter is a number, a map on a latitude and longitude grid, or data that also
+depends on frequency.  The last is stored in *surf_spectral_field*, and the others in
+*surf_field*.  They are properties of these names, for ``name`` = "x":
+
+)--",
+                                  what,
+                                  model,
+                                  note),
+        .author    = {"Richard Larsson"},
+        .out       = {"surf_models", "surf_field", "surf_spectral_field"},
+        .in        = {"surf_models", "surf_field", "surf_spectral_field"},
+        .gin       = {"name"},
+        .gin_type  = {"String"},
+        .gin_value = {std::nullopt},
+        .gin_desc  = {"The name of the model"},
+    };
+    r.python_generic_sorting.emplace_back();
+
+    for (const auto& [gin, desc] : parameters) {
+      std::string property = gin;
+      stdr::replace(property, '_', ' ');
+      r.desc += arts::format("- ``{}``: \"x {}\"\n", gin, property);
+      r.gin.push_back(gin);
+      r.gin_type.emplace_back("GeodeticField2,Numeric,SpectralGeodeticField3");
+      r.gin_value.emplace_back(std::nullopt);
+      r.gin_desc.push_back(desc);
+      r.python_generic_sorting.push_back({1, 0, 2});
+    }
+
+    r.desc += R"--(
+A model and properties that already have these names are replaced.
+
+Methods that initialize *surf_field*, such as *surf_fieldPlanet*, remove its properties,
+so call them first.
+)--";
+    return r;
+  };
+
+  wsm_data["surf_modelsAddLambertian"] = surf_model_method("a surface that reflects equally into all directions",
+                                                           "LambertianSurfaceScatterer",
+                                                           {{"reflectivity", "The reflectivity, in [0, 1]"}});
+
+  wsm_data["surf_modelsAddFlatScalar"] =
+      surf_model_method("a mirror that reflects all angles and polarizations equally",
+                        "FlatScalarSurfaceScatterer",
+                        {{"reflectivity", "The reflectivity, in [0, 1]"}});
+
+  wsm_data["surf_modelsAddFresnel"] = surf_model_method(
+      "a flat surface of a refractive index",
+      "FresnelSurfaceScatterer",
+      {{"refractive_index", "The real part of the refractive index of the surface"},
+       {"refractive_index_imag", "The imaginary part, positive if the surface absorbs and otherwise 0"}},
+      "\nThe refractive index above the surface is that of the ray.");
+
+  wsm_data["surf_modelsAddCoxMunk"] = surf_model_method(
+      "a sea roughened by the wind",
+      "CoxMunkSurfaceScatterer",
+      {{"wind_speed", "The wind speed [m/s]"},
+       {"refractive_index", "The real part of the refractive index of the water"},
+       {"refractive_index_imag", "The imaginary part, positive if the water absorbs and otherwise 0"}},
+      "\nThe waves shadow each other.");
+
+  wsm_data["surf_modelsAddHapke"] =
+      surf_model_method("a soil of particles with an opposition effect",
+                        "HapkeSurfaceScatterer",
+                        {{"opposition_amplitude", "The amplitude of the opposition effect"},
+                         {"opposition_width", "The angular width of the opposition effect"},
+                         {"single_scat_albedo", "The single-scattering albedo of the particles, in [0, 1]"}});
+
+  wsm_data["surf_modelsAddRPV"] =
+      surf_model_method("a soil or vegetation of Rahman, Pinty and Verstraete",
+                        "RPVSurfaceScatterer",
+                        {{"rho0", "The amplitude"},
+                         {"kappa", "The Minnaert exponent"},
+                         {"asymmetry", "The Henyey-Greenstein asymmetry parameter, in (-1, 1)"},
+                         {"hotspot", "The strength of the hot spot"}});
+
+  wsm_data["surf_modelsAddRossLi"] =
+      surf_model_method("a vegetation of the Ross-Thick and Li-Sparse kernels",
+                        "RossLiSurfaceScatterer",
+                        {{"isotropic", "The weight of the isotropic kernel"},
+                         {"volumetric", "The weight of the Ross-Thick kernel"},
+                         {"geometric", "The weight of the Li-Sparse kernel"},
+                         {"hotspot_angle", "The angular width of the hot spot of the Ross-Thick kernel [deg]"}});
+
   wsm_data["surf_fieldRead"] = {
       .desc =
           R"--(Reads the surface properties that the surface scattering models need from files.

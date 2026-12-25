@@ -124,7 +124,156 @@ void add_surface_radiation(StokvecVector&                                       
     }
   }
 }
+
+//! The value of a parameter of a surface model: by position, the same everywhere, or by frequency and position
+using SurfaceValue = Generic<const GeodeticField2, const Numeric, const SpectralGeodeticField3>;
+
+/** Sets a property in the surface field that its data is for
+ *
+ * A model finds a parameter in only one of the fields, so the other one must not keep an earlier value.
+ */
+template <typename T>
+void set_property(SurfaceField& surf_field, SurfaceSpectralField& surf_spectral_field, const String& name, T data) {
+  const SurfacePropertyTag         grey{name};
+  const SurfaceSpectralPropertyTag spectral{name};
+
+  if constexpr (std::same_as<T, SpectralGeodeticField3> or std::same_as<T, IrregularSpectralSphericalData2> or
+                std::same_as<T, SurfaceSpectralData>) {
+    surf_spectral_field[spectral] = std::move(data);
+    surf_field.props.erase(grey);
+  } else {
+    surf_field[grey] = std::move(data);
+    surf_spectral_field.props.erase(spectral);
+  }
+}
+
+//! Sets the parameters of the surface model of a name, as properties that are named by the model and the parameter
+struct SurfaceParameterSetter {
+  SurfaceField&         surf_field;
+  SurfaceSpectralField& surf_spectral_field;
+  const String&         model;
+
+  //! Returns the name of the property
+  String operator()(const std::string_view parameter, const SurfaceValue& value) const {
+    const String property = arts::format("{} {}", model, parameter);
+    std::visit([&](const auto& x) { set_property(surf_field, surf_spectral_field, property, *x); }, value);
+    return property;
+  }
+};
 }  // namespace
+
+void surf_modelsAddLambertian(MapOfSurfaceScatteringModel& surf_models,
+                              SurfaceField&                surf_field,
+                              SurfaceSpectralField&        surf_spectral_field,
+                              const String&                name,
+                              const SurfaceValue           reflectivity) {
+  ARTS_TIME_REPORT
+
+  const SurfaceParameterSetter set{surf_field, surf_spectral_field, name};
+
+  surf_models.add(name, LambertianSurfaceScatterer{set("reflectivity", reflectivity)});
+}
+
+void surf_modelsAddFlatScalar(MapOfSurfaceScatteringModel& surf_models,
+                              SurfaceField&                surf_field,
+                              SurfaceSpectralField&        surf_spectral_field,
+                              const String&                name,
+                              const SurfaceValue           reflectivity) {
+  ARTS_TIME_REPORT
+
+  const SurfaceParameterSetter set{surf_field, surf_spectral_field, name};
+
+  surf_models.add(name, FlatScalarSurfaceScatterer{set("reflectivity", reflectivity)});
+}
+
+void surf_modelsAddFresnel(MapOfSurfaceScatteringModel& surf_models,
+                           SurfaceField&                surf_field,
+                           SurfaceSpectralField&        surf_spectral_field,
+                           const String&                name,
+                           const SurfaceValue           refractive_index,
+                           const SurfaceValue           refractive_index_imag) {
+  ARTS_TIME_REPORT
+
+  const SurfaceParameterSetter set{surf_field, surf_spectral_field, name};
+
+  surf_models.add(name,
+                  FresnelSurfaceScatterer{set("refractive index", refractive_index),
+                                          std::nullopt,
+                                          set("refractive index imag", refractive_index_imag)});
+}
+
+void surf_modelsAddCoxMunk(MapOfSurfaceScatteringModel& surf_models,
+                           SurfaceField&                surf_field,
+                           SurfaceSpectralField&        surf_spectral_field,
+                           const String&                name,
+                           const SurfaceValue           wind_speed,
+                           const SurfaceValue           refractive_index,
+                           const SurfaceValue           refractive_index_imag) {
+  ARTS_TIME_REPORT
+
+  const SurfaceParameterSetter set{surf_field, surf_spectral_field, name};
+
+  surf_models.add(
+      name,
+      CoxMunkSurfaceScatterer{.wind_speed            = set("wind speed", wind_speed),
+                              .refractive_index      = set("refractive index", refractive_index),
+                              .refractive_index_imag = set("refractive index imag", refractive_index_imag)});
+}
+
+void surf_modelsAddHapke(MapOfSurfaceScatteringModel& surf_models,
+                         SurfaceField&                surf_field,
+                         SurfaceSpectralField&        surf_spectral_field,
+                         const String&                name,
+                         const SurfaceValue           opposition_amplitude,
+                         const SurfaceValue           opposition_width,
+                         const SurfaceValue           single_scat_albedo) {
+  ARTS_TIME_REPORT
+
+  const SurfaceParameterSetter set{surf_field, surf_spectral_field, name};
+
+  surf_models.add(name,
+                  HapkeSurfaceScatterer{.opposition_amplitude = set("opposition amplitude", opposition_amplitude),
+                                        .opposition_width     = set("opposition width", opposition_width),
+                                        .single_scat_albedo   = set("single scat albedo", single_scat_albedo)});
+}
+
+void surf_modelsAddRPV(MapOfSurfaceScatteringModel& surf_models,
+                       SurfaceField&                surf_field,
+                       SurfaceSpectralField&        surf_spectral_field,
+                       const String&                name,
+                       const SurfaceValue           rho0,
+                       const SurfaceValue           kappa,
+                       const SurfaceValue           asymmetry,
+                       const SurfaceValue           hotspot) {
+  ARTS_TIME_REPORT
+
+  const SurfaceParameterSetter set{surf_field, surf_spectral_field, name};
+
+  surf_models.add(name,
+                  RPVSurfaceScatterer{.rho0      = set("rho0", rho0),
+                                      .kappa     = set("kappa", kappa),
+                                      .asymmetry = set("asymmetry", asymmetry),
+                                      .hotspot   = set("hotspot", hotspot)});
+}
+
+void surf_modelsAddRossLi(MapOfSurfaceScatteringModel& surf_models,
+                          SurfaceField&                surf_field,
+                          SurfaceSpectralField&        surf_spectral_field,
+                          const String&                name,
+                          const SurfaceValue           isotropic,
+                          const SurfaceValue           volumetric,
+                          const SurfaceValue           geometric,
+                          const SurfaceValue           hotspot_angle) {
+  ARTS_TIME_REPORT
+
+  const SurfaceParameterSetter set{surf_field, surf_spectral_field, name};
+
+  surf_models.add(name,
+                  RossLiSurfaceScatterer{.isotropic     = set("isotropic", isotropic),
+                                         .volumetric    = set("volumetric", volumetric),
+                                         .geometric     = set("geometric", geometric),
+                                         .hotspot_angle = set("hotspot angle", hotspot_angle)});
+}
 
 void surf_fieldRead(SurfaceField&                      surf_field,
                     SurfaceSpectralField&              surf_spectral_field,
@@ -167,22 +316,7 @@ void surf_fieldRead(SurfaceField&                      surf_field,
                  SurfaceSpectralData>
         data;
     xml_read_from_file_any(filename, data);
-
-    // A model finds a parameter in only one of the fields, so the other one must not keep an earlier value
-    const SurfacePropertyTag         grey{name};
-    const SurfaceSpectralPropertyTag spectral{name};
-    std::visit(
-        [&]<typename T>(T& x) {
-          if constexpr (std::same_as<T, SpectralGeodeticField3> or std::same_as<T, IrregularSpectralSphericalData2> or
-                        std::same_as<T, SurfaceSpectralData>) {
-            surf_spectral_field[spectral] = std::move(x);
-            surf_field.props.erase(grey);
-          } else {
-            surf_field[grey] = std::move(x);
-            surf_spectral_field.props.erase(spectral);
-          }
-        },
-        data);
+    std::visit([&](auto& x) { set_property(surf_field, surf_spectral_field, name, std::move(x)); }, data);
   }
 
   if (not any_file)

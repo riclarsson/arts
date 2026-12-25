@@ -174,6 +174,18 @@ Adding a new scattering model
 5. Rebuild.  The model is immediately usable from Python; add a per-model unit
    test under ``tests/core/surf/``.
 
+The model is complete with these steps.  The following ones are optional but
+strongly recommended for a model that names its properties.  They let the user set
+the model and the values of its properties in one call:
+
+1. Add a ``surf_modelsAdd…`` function to ``m_surface.cc``.  Name the properties
+   with ``SurfaceParameterSetter``, so that they are called the same way as those
+   of the other models.
+2. Add its record to ``workspace_methods.cpp`` with ``surf_model_method``.  It has
+   no default values: the user gives all parameters.
+3. Add the method to ``tests/core/surf/surf_models_add.py`` and to the list in
+   :doc:`user.surface_scattering`.
+
 Methods, agendas, and the de-duplication gin
 ********************************************
 

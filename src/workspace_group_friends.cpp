@@ -796,19 +796,6 @@ Both the data and the grid may be named.  The grids are not sorted.
       .invariant_printables = {"{}.shape()", "{}.data.shape()"},
   };
 
-  wsg_data["SpectralGeodeticField3"] = {
-      .file                 = "matpack.h",
-      .desc                 = R"--(A 3-dimensional grid of *Numeric*.
-
-The grids are frequency x latitude x longitude.
-The types are *FreqGrid* x *LatGrid* x *LonGrid*.  The grids are all sorted.
-)--",
-      .dim_size             = {"{}.data.npages()", "{}.data.nrows()", "{}.data.ncols()"},
-      .invariant            = "{}.ok()",
-      .invariant_desc       = "has grids whose sizes are the shape of its data.",
-      .invariant_printables = {"{}.shape()", "{}.data.shape()"},
-  };
-
   wsg_data["SpectralGeodeticField4"] = {
       .file                 = "matpack.h",
       .desc                 = R"--(A 4-dimensional grid of *Numeric*.
